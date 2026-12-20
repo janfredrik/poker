@@ -700,6 +700,68 @@ for (const boardSize of [0, 3, 4, 5]) {
   t.dispose();
 }
 
+// Side bets: creation, self-sabotage guards, expiry, all-in lock, automatic resolution & persistence.
+{
+  const rules = structuredClone(rs('friday-300'));
+  rules.rebuy.enabled = false;
+  const t = new Table({ name: 'Sidebets', maxSeats: 9, requireApproval: false, rules });
+  const ps = ['Ada', 'Bo', 'Cid', 'Dag'].map((n, i) => {
+    const p = t.createPlayer(n, i === 0);
+    p.connections = 1;
+    t.requestSeat(p, i + 1, n, rules.startingStack);
+    return p;
+  });
+  const [ada, bo, cid, dag] = ps;
+  throws(() => t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 100 }), 'sidebet: blocked before start');
+  t.start(ada.id);
+  for (let i = 0; i < 200 && !t.hand; i++) await sleep(2);
+
+  // Self-sabotage guards
+  throws(() => t.createSideBet(ada.id, { kind: 'next_out', targetId: ada.id, amount: 50 }), 'sidebet: cannot bet self next_out');
+  throws(() => t.createSideBet(ada.id, { kind: 'last_longer', targetId: bo.id, otherId: ada.id, amount: 50 }), 'sidebet: cannot bet self loses duel');
+
+  // Create winner bet with 2 takers and 30s window
+  const wBet = t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 100, maxTakers: 2, windowSeconds: 30 });
+  assert(wBet.windowMs === 30_000 && wBet.maxTakers === 2, 'sidebet: stores custom window and maxTakers');
+  throws(() => t.takeSideBet(ada.id, wBet.id), 'sidebet: creator cannot take own bet');
+  t.takeSideBet(bo.id, wBet.id);
+  t.takeSideBet(cid.id, wBet.id);
+  assert(t.sideBets.find((b) => b.id === wBet.id)?.status === 'locked', 'sidebet: auto-locks when full');
+
+  // Target cannot bet against themselves on winner or last_longer
+  const dBet = t.createSideBet(ada.id, { kind: 'last_longer', targetId: bo.id, otherId: cid.id, amount: 50, maxTakers: 2, windowSeconds: 45 });
+  throws(() => t.takeSideBet(bo.id, dBet.id), 'sidebet: target cannot bet against self in duel');
+  t.takeSideBet(dag.id, dBet.id);
+
+  // Next out bet + expiry of an unaccepted bet
+  const nBet = t.createSideBet(ada.id, { kind: 'next_out', targetId: cid.id, amount: 75, maxTakers: 1, windowSeconds: 60 });
+  t.takeSideBet(bo.id, nBet.id);
+  const expBet = t.createSideBet(bo.id, { kind: 'winner', targetId: bo.id, amount: 50, maxTakers: 1, windowSeconds: 15 });
+  t.tick(expBet.expiresAt + 1);
+  assert(t.sideBets.find((b) => b.id === expBet.id)?.status === 'void', 'sidebet: unaccepted bet voids on expiry');
+  assert(t.sideBets.find((b) => b.id === dBet.id)?.status === 'open', 'sidebet: longer window stays open');
+  t.tick(dBet.expiresAt + 1);
+  assert(t.sideBets.find((b) => b.id === dBet.id)?.status === 'locked', 'sidebet: partially taken bet locks on expiry');
+
+  // Snapshot & restore keeps sideBets intact
+  const restored = Table.restore(t.snapshot());
+  assert(restored.sideBets.length === t.sideBets.length, 'sidebet: survives snapshot/restore');
+  restored.dispose();
+
+  // Eliminate Cid -> resolves next_out (Ada wins +75 from Bo) and last_longer Bo > Cid (Ada wins +50 from Dag)
+  t.leaveSeat(cid);
+  const nAfter = t.sideBets.find((b) => b.id === nBet.id)!;
+  const dAfter = t.sideBets.find((b) => b.id === dBet.id)!;
+  assert(nAfter.status === 'settled' && nAfter.creatorWon === true, 'sidebet: next_out resolves when target busts first');
+  assert(dAfter.status === 'settled' && dAfter.creatorWon === true, 'sidebet: last_longer resolves when other busts first');
+
+  // Eliminate Ada -> winner bet on Ada resolves immediately as creator lost (-200)
+  t.leaveSeat(ada);
+  const wAfter = t.sideBets.find((b) => b.id === wBet.id)!;
+  assert(wAfter.status === 'settled' && wAfter.creatorWon === false, 'sidebet: winner bet resolves when target is eliminated');
+  t.dispose();
+}
+
 let totalHands = 0;
 for (let i = 0; i < 400; i++) {
   const r = await run(i + 1, 2 + (i % 8), i % BUILT_IN_RULESETS.length);

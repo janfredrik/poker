@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import type { LogEntry, RuleSet, TableView } from '../../../shared/types';
 import { formatChips } from '../../../shared/presets';
+import { canTakeSideBet, sideBetNets } from '../../../shared/sidebets';
 import { RulesPicker, summarize } from '../ui/RulesPicker';
+import { SideBetsTab } from './SideBetsTab';
 
-export type DrawerTab = 'log' | 'ledger' | 'players' | 'rules';
+export type DrawerTab = 'log' | 'ledger' | 'sidebets' | 'players' | 'rules';
 
 interface Props {
   view: TableView;
@@ -31,6 +33,10 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
   const isHost = view.you.isHost;
   const me = view.players.find((p) => p.id === view.you.playerId);
   const pending = view.players.filter((p) => p.status === 'pending');
+  const isTourney = view.settings.rules.levelMinutes > 0;
+  const openSideBets = view.sideBets.filter(
+    (b) => canTakeSideBet(b, view.you.playerId) && (!view.you.playerId || !b.declinedIds.includes(view.you.playerId)),
+  ).length;
   const listRef = useRef<HTMLOListElement>(null);
   const [chat, setChat] = useState('');
   const [filter, setFilter] = useState<'all' | 'chat'>('all');
@@ -48,10 +54,18 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
     await run('chat', text);
   };
 
+  const tabs: readonly (readonly [DrawerTab, string])[] = [
+    ['log', 'Logg og chat'],
+    ['ledger', 'Regnskap'],
+    ...(isTourney ? [['sidebets', openSideBets ? `Sidebets · ${openSideBets}` : 'Sidebets'] as const] : []),
+    ['players', isHost && pending.length ? `Spillere · ${pending.length}` : 'Spillere'],
+    ['rules', 'Regler'],
+  ];
+
   return (
     <aside className="drawer" aria-label="Borddetaljer">
       <div className="drawer__tabs" role="tablist">
-        {([['log', 'Logg og chat'], ['ledger', 'Regnskap'], ['players', isHost && pending.length ? `Spillere · ${pending.length}` : 'Spillere'], ['rules', 'Regler']] as const).map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button key={id} role="tab" aria-selected={tab === id} className="drawer__tab" onClick={() => setTab(id)}>{label}</button>
         ))}
         <button className="iconbtn iconbtn--sm drawer__close" onClick={onClose} aria-label="Lukk panelet"><X size={16} /></button>
@@ -79,6 +93,7 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
         <div className="drawer__body">
           {view.status === 'finished' && <a href="/season">Sesongoversikt</a>}
           {view.results && <Settlement view={view} />}
+          {!view.results && Object.values(sideBetNets(view.sideBets)).some((n) => n !== 0) && <SideBetLedger view={view} />}
           {view.ledger.length === 0 ? (
             <p className="drawer__note">Her ser du buy-ins, rebuys og resultater når spillerne har valgt sete.</p>
           ) : (
@@ -114,9 +129,36 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
         </div>
       )}
 
+      {tab === 'sidebets' && <SideBetsTab view={view} run={run} />}
       {tab === 'players' && <PlayersTab view={view} run={run} />}
       {tab === 'rules' && <RulesTab view={view} run={run} />}
     </aside>
+  );
+}
+
+function SideBetLedger({ view }: { view: TableView }) {
+  const cur = view.settings.rules.payout.currency || 'kr';
+  const nets = sideBetNets(view.sideBets);
+  const rows = Object.entries(nets)
+    .filter(([, net]) => net !== 0)
+    .map(([id, net]) => ({ id, name: view.players.find((p) => p.id === id)?.name ?? 'Spiller', net }))
+    .sort((a, b) => b.net - a.net);
+  if (!rows.length) return null;
+  return (
+    <section className="settle">
+      <h3 className="drawer__h">Sidebets ({cur})</h3>
+      <table className="ledger">
+        <thead><tr><th scope="col">Spiller</th><th scope="col">Sidebets</th></tr></thead>
+        <tbody>
+          {rows.map((x) => (
+            <tr key={x.id}>
+              <th scope="row">{x.name}</th>
+              <td className={x.net > 0 ? 'is-up' : x.net < 0 ? 'is-down' : ''}>{x.net > 0 ? '+' : ''}{formatChips(x.net)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -124,11 +166,13 @@ function Settlement({ view }: { view: TableView }) {
   const r = view.results!;
   const cur = r.currency;
   const done = view.status === 'finished';
+  const sbNets = sideBetNets(view.sideBets);
+  const hasSideBets = Object.values(sbNets).some((n) => n !== 0);
   const won = (id: string) => r.places.find((pl) => pl.playerId === id)?.prize ?? 0;
   const rows = view.players
-    .filter((p) => r.paid[p.id] != null)
-    .map((p) => ({ id: p.id, name: p.name, paid: r.paid[p.id], won: won(p.id), place: p.place }))
-    .sort((a, b) => (a.place ?? 0) - (b.place ?? 0) || b.won - a.won);
+    .filter((p) => r.paid[p.id] != null || (sbNets[p.id] ?? 0) !== 0)
+    .map((p) => ({ id: p.id, name: p.name, paid: r.paid[p.id] ?? 0, won: won(p.id), sb: sbNets[p.id] ?? 0, place: p.place }))
+    .sort((a, b) => (a.place ?? 999) - (b.place ?? 999) || b.won - a.won);
   return (
     <section className="settle">
       <h3 className="drawer__h">Oppgjør</h3>
@@ -147,19 +191,60 @@ function Settlement({ view }: { view: TableView }) {
       </ol>
       {done && (
         <table className="ledger">
-          <thead><tr><th scope="col">Spiller</th><th scope="col">Innbetalt</th><th scope="col">Gevinst</th><th scope="col">Netto</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col">Spiller</th>
+              {hasSideBets ? (
+                <>
+                  <th scope="col">Turnering</th>
+                  <th scope="col">Sidebets</th>
+                  <th scope="col">Totalt</th>
+                </>
+              ) : (
+                <>
+                  <th scope="col">Innbetalt</th>
+                  <th scope="col">Gevinst</th>
+                  <th scope="col">Netto</th>
+                </>
+              )}
+            </tr>
+          </thead>
           <tbody>
             {rows.map((x) => {
-              const net = x.won - x.paid;
+              const tourneyNet = x.won - x.paid;
+              const totalNet = tourneyNet + x.sb;
               return (
                 <tr key={x.id}>
                   <th scope="row">{x.place ? `${x.place}. ` : ''}{x.name}</th>
-                  <td>{formatChips(x.paid)}</td>
-                  <td>{formatChips(x.won)}</td>
-                  <td className={net > 0 ? 'is-up' : net < 0 ? 'is-down' : ''}>{net > 0 ? '+' : ''}{formatChips(net)}</td>
+                  {hasSideBets ? (
+                    <>
+                      <td className={tourneyNet > 0 ? 'is-up' : tourneyNet < 0 ? 'is-down' : ''}>{tourneyNet > 0 ? '+' : ''}{formatChips(tourneyNet)}</td>
+                      <td className={x.sb > 0 ? 'is-up' : x.sb < 0 ? 'is-down' : ''}>{x.sb > 0 ? '+' : ''}{formatChips(x.sb)}</td>
+                      <td className={totalNet > 0 ? 'is-up' : totalNet < 0 ? 'is-down' : ''}>{totalNet > 0 ? '+' : ''}{formatChips(totalNet)}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td>{formatChips(x.paid)}</td>
+                      <td>{formatChips(x.won)}</td>
+                      <td className={tourneyNet > 0 ? 'is-up' : tourneyNet < 0 ? 'is-down' : ''}>{tourneyNet > 0 ? '+' : ''}{formatChips(tourneyNet)}</td>
+                    </>
+                  )}
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      )}
+      {!done && hasSideBets && (
+        <table className="ledger">
+          <thead><tr><th scope="col">Sidebets så langt</th><th scope="col">Netto ({cur})</th></tr></thead>
+          <tbody>
+            {rows.filter((x) => x.sb !== 0).sort((a, b) => b.sb - a.sb).map((x) => (
+              <tr key={x.id}>
+                <th scope="row">{x.name}</th>
+                <td className={x.sb > 0 ? 'is-up' : x.sb < 0 ? 'is-down' : ''}>{x.sb > 0 ? '+' : ''}{formatChips(x.sb)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}

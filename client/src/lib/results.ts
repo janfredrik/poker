@@ -1,10 +1,13 @@
 import { formatChips } from '../../../shared/presets';
 import { rankedResults } from '../../../shared/results';
+import { sideBetNets } from '../../../shared/sidebets';
 import type { TableView } from '../../../shared/types';
 
 export function formatResults(view: TableView): string {
   const { results } = view;
   const ranked = rankedResults(view);
+  const sbNets = sideBetNets(view.sideBets ?? []);
+  const cur = results?.currency ?? view.settings.rules.payout.currency ?? 'kr';
   const lines = [view.settings.name];
   if (results) {
     const entries = [`${results.entries} buy-ins`];
@@ -18,16 +21,19 @@ export function formatResults(view: TableView): string {
 
   for (const player of ranked) {
     const { prize, net } = player;
+    const sb = sbNets[player.id] ?? 0;
     const award = prize && results ? ` · ${formatChips(prize)} ${results.currency}` : '';
-    lines.push(`${player.place}. ${player.name}${award}`);
+    const sbNote = sb ? ` · sidebets ${sb > 0 ? '+' : '−'}${formatChips(Math.abs(sb))} ${cur}` : '';
+    lines.push(`${player.place}. ${player.name}${award}${sbNote}`);
     if (net == null) continue;
+    const total = net + sb;
 
     const duplicate = ranked.some((p) => p.id !== player.id && p.name === player.name);
     const name = duplicate ? `${player.name} (#${player.place})` : player.name;
-    if (net < 0) debtors.push({ name, amount: -net });
-    if (net > 0) creditors.push({
+    if (total < 0) debtors.push({ name, amount: -total });
+    if (total > 0) creditors.push({
       name: player.id === view.you.playerId ? `meg (${name})` : name,
-      amount: net,
+      amount: total,
     });
   }
 

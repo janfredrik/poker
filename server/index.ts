@@ -333,6 +333,21 @@ io.on('connection', (raw) => {
   s.on('player:rabbit', (handNumber: number, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.rabbitHunt(p.id, handNumber); }));
   s.on('player:media', (m: { camOn: boolean; micOn: boolean }, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.setMedia(p, m?.camOn, m?.micOn); }));
 
+  s.on('sidebet:create', (input: { kind?: string; targetId?: string; otherId?: string | null; amount?: number; maxTakers?: number; windowSeconds?: number }, ack: Ack) => guard(ack, () => {
+    const { t, p } = me();
+    return t.createSideBet(p.id, {
+      kind: String(input?.kind ?? ''),
+      targetId: String(input?.targetId ?? ''),
+      otherId: input?.otherId ? String(input.otherId) : null,
+      amount: Number(input?.amount ?? 0),
+      maxTakers: input?.maxTakers != null ? Number(input.maxTakers) : 1,
+      windowSeconds: input?.windowSeconds != null ? Number(input.windowSeconds) : 60,
+    });
+  }));
+  s.on('sidebet:take', (betId: string, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.takeSideBet(p.id, String(betId ?? '')); }));
+  s.on('sidebet:decline', (betId: string, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.declineSideBet(p.id, String(betId ?? '')); }));
+  s.on('sidebet:cancel', (betId: string, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.cancelSideBet(p.id, String(betId ?? '')); }));
+
   s.on('action', (a: { type: string; amount?: number }, ack: Ack) => guard(ack, () => {
     const { t, p } = me();
     t.act(p.id, String(a?.type), Number(a?.amount ?? 0));

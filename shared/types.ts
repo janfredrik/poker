@@ -237,6 +237,33 @@ export interface ResultsView {
   paid: Record<string, number>;
 }
 
+export type SideBetKind = 'winner' | 'next_out' | 'last_longer';
+export type SideBetStatus = 'open' | 'locked' | 'settled' | 'void';
+
+export interface SideBetView {
+  id: string;
+  kind: SideBetKind;
+  creatorId: string;
+  creatorName: string;
+  /** Target player (winner / next_out / A in last_longer). */
+  targetId: string;
+  targetName: string;
+  /** Second player for last_longer (A lasts longer than B). */
+  otherId: string | null;
+  otherName: string | null;
+  /** Stake per challenger in table currency (1:1). */
+  amount: number;
+  maxTakers: number;
+  takers: { playerId: string; name: string }[];
+  declinedIds: string[];
+  status: SideBetStatus;
+  createdAt: number;
+  expiresAt: number;
+  windowMs: number;
+  creatorWon: boolean | null;
+  reason: string | null;
+}
+
 export interface TableView {
   id: string;
   settings: TableSettings;
@@ -244,6 +271,7 @@ export interface TableView {
   /** 1–3 while seats are being shuffled before the first hand, else 0. */
   shuffling: number;
   results: ResultsView | null;
+  sideBets: SideBetView[];
   players: PublicPlayer[];
   hand: HandView | null;
   clock: ClockView;

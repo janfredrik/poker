@@ -13,6 +13,7 @@ import { Dock } from './Dock';
 import { Drawer, type DrawerTab } from './Drawer';
 import { PhoneSheet } from './PhoneSheet';
 import { Seat } from './Seat';
+import { SideBetToast } from './SideBetToast';
 import { ReactionFlights } from './Reactions';
 import { TopBar } from './TopBar';
 import { DealerSeat } from '../dealer/DealerSeat'; // AI-dealer
@@ -764,6 +765,7 @@ export function TablePage({ tableId, navigate }: { tableId: string; navigate: (p
             </div>
           ) : null}
         {toast && <div className="toast" role="alert" onClick={() => setToast(null)}>{toast}</div>}
+        <SideBetToast view={view} run={run} myTurn={myTurn} />
         <ReactionFlights room={roomRef} names={names} />
       </main>
 

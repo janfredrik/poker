@@ -31,7 +31,7 @@ export function view(over: { you?: Partial<TableView['you']>; players?: PublicPl
   rules.timeBank.enabled = false;
   const { you, players, hand: h, ...rest } = over;
   return {
-    id: 'TEST', status: 'running', shuffling: 0, results: null, ledger: [], log: [],
+    id: 'TEST', status: 'running', shuffling: 0, results: null, sideBets: [], ledger: [], log: [],
     settings: { name: 'Testbord', maxSeats: 9, requireApproval: false, rules },
     players: players ?? [player({ bet: 10 }), player({ id: 'p2', name: 'Mari', seat: 2, bet: 20 })],
     hand: h === undefined ? hand() : h,
