@@ -743,6 +743,25 @@ for (const boardSize of [0, 3, 4, 5]) {
   t.tick(dBet.expiresAt + 1);
   assert(t.sideBets.find((b) => b.id === dBet.id)?.status === 'locked', 'sidebet: partially taken bet locks on expiry');
 
+  // An offer about to expire is held for the player to act, but not for ever, and not once ignored
+  {
+    const actor = ps.find((p) => t.legal(p.id))!;
+    const from = ps.find((p) => p !== actor)!;
+    const offer = () => {
+      t.createSideBet(from.id, { kind: 'winner', targetId: from.id, amount: 10, windowSeconds: 30 });
+      return t.sideBets[t.sideBets.length - 1];
+    };
+    const held = offer();
+    const ignored = offer();
+    t.declineSideBet(actor.id, ignored.id);
+    const start = held.createdAt;
+    t.tick(start + 29_000);
+    assert(held.expiresAt === start + 49_000, 'sidebet: held open while it is your turn');
+    assert(ignored.expiresAt === ignored.createdAt + 30_000, 'sidebet: not held for someone who ignored it');
+    for (let s = 30; s <= 90; s++) t.tick(start + s * 1000);
+    assert(held.status === 'void', 'sidebet: hold is capped at a minute');
+  }
+
   // Snapshot & restore keeps sideBets intact
   const restored = Table.restore(t.snapshot());
   assert(restored.sideBets.length === t.sideBets.length, 'sidebet: survives snapshot/restore');

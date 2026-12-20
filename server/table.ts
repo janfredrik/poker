@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { emptyStats, type PlayerStats } from '../shared/results';
-import { describeSideBet } from '../shared/sidebets';
+import { canTakeSideBet, describeSideBet } from '../shared/sidebets';
 import { bestHand, madeHandName, shuffledDeck } from './cards';
 import { allInEquity } from './equity';
 import { formatChips as fc, payoutAmounts, sanitizeRules } from '../shared/presets';
@@ -345,7 +345,8 @@ export class Table {
       const away = now - host.awaySince;
       if (away >= HOST_CLAIM_AFTER_MS && away < HOST_CLAIM_AFTER_MS + 1000) this.onChange();
     }
-    if (this.expireSideBets(now)) this.touch();
+    const held = this.holdSideBetsForActor(now);
+    if (this.expireSideBets(now) || held) this.touch();
     if (this.status === 'running' && this.isTournament() && this.players.some((p) => p.status === 'seated' && p.stack === 0 && p.place == null)) {
       if (this.checkEliminations()) this.touch();
     }
@@ -1411,6 +1412,22 @@ export class Table {
         b.status = 'void';
         b.reason = 'Låst ved all-in';
       }
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Offers shrink on your turn, so keep them open long enough to answer once you have acted (at most a minute extra). */
+  private holdSideBetsForActor(now: number): boolean {
+    const actor = this.status === 'running' ? this.players.find((p) => this.legal(p.id)) : undefined;
+    if (!actor) return false;
+    let changed = false;
+    for (const b of this.sideBets) {
+      const left = b.expiresAt - now;
+      if (left <= 0 || left >= 15_000 || b.declined.includes(actor.id) || !canTakeSideBet(this.sideBetView(b), actor.id)) continue;
+      const until = Math.min(now + 20_000, b.createdAt + b.windowMs + 60_000);
+      if (until <= b.expiresAt) continue;
+      b.expiresAt = until;
       changed = true;
     }
     return changed;

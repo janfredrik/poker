@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { BUILT_IN_RULESETS } from '../../../shared/presets';
 import type { SideBetView } from '../../../shared/types';
 import { toDeviceClock } from '../lib/clock';
@@ -117,6 +117,33 @@ describe('SideBetsTab', () => {
     expect(screen.getAllByText('Du vant +100 kr')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(screen.queryByText('Sidebet avgjort')).toBeNull();
+  });
+
+  it('tells the creator when someone takes the bet, and keeps it until after their turn', () => {
+    vi.useFakeTimers();
+    try {
+      const mine = openBet({ creatorId: 'p1', creatorName: 'Jani' });
+      const taken = tourneyView({ sideBets: [{ ...mine, takers: [{ playerId: 'p3', name: 'Ola' }] }] });
+      const { rerender } = render(<SideBetToast view={tourneyView({ sideBets: [mine] })} run={vi.fn()} myTurn />);
+      rerender(<SideBetToast view={taken} run={vi.fn()} myTurn />);
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(screen.queryByText('Sidebet godtatt')).toBeNull(); // one line only on your turn
+      rerender(<SideBetToast view={taken} run={vi.fn()} myTurn={false} />);
+      expect(screen.getByText('Sidebet godtatt')).toBeTruthy();
+      expect(screen.getByText('Ola vedder imot · 100 kr')).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(8_000); });
+      expect(screen.queryByText('Sidebet godtatt')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('brings the offer back after your turn', () => {
+    const v = tourneyView({ sideBets: [openBet()] });
+    const { rerender } = render(<SideBetToast view={v} run={vi.fn()} myTurn />);
+    expect(screen.queryByRole('button', { name: /Vedde imot/ })).toBeNull();
+    rerender(<SideBetToast view={v} run={vi.fn()} myTurn={false} />);
+    expect(screen.getByRole('button', { name: /Vedde imot/ })).toBeTruthy();
   });
 
   it('marks the host-only removal apart from withdrawing your own bet', () => {
