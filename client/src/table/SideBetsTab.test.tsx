@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { BUILT_IN_RULESETS } from '../../../shared/presets';
 import type { SideBetView } from '../../../shared/types';
+import { toDeviceClock } from '../lib/clock';
 import { formatResults } from '../lib/results';
 import { SideBetsTab } from './SideBetsTab';
 import { SideBetToast } from './SideBetToast';
@@ -50,6 +51,8 @@ describe('SideBetsTab', () => {
     const run = vi.fn().mockResolvedValue(undefined);
     render(<SideBetsTab view={tourneyView()} run={run} />);
 
+    expect(screen.queryByLabelText('Maks motparter')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ny utfordring' }));
     fireEvent.change(screen.getByLabelText('Maks motparter'), { target: { value: '3' } });
     expect(screen.getByText(/Maks risiko:/)).toBeTruthy();
     expect(screen.getByText(/300 kr/)).toBeTruthy();
@@ -76,10 +79,59 @@ describe('SideBetsTab', () => {
     expect(screen.getByText('Mari vinner turneringen')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Vedde imot · 100 kr/ }));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Bekreft · 100 kr/ }), { detail: 2 });
+    expect(run).not.toHaveBeenCalled(); // a double-click does not confirm
+    fireEvent.click(screen.getByRole('button', { name: /Bekreft · 100 kr/ }));
     expect(run).toHaveBeenCalledWith('sidebet:take', 'sb-1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Ignorer' }));
     expect(run).toHaveBeenCalledWith('sidebet:decline', 'sb-1');
+  });
+
+  it('shrinks the toast on your turn and announces the challenge without the countdown', () => {
+    const v = tourneyView({ sideBets: [openBet()] });
+    render(<SideBetToast view={v} run={vi.fn()} myTurn />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/^Mari utfordrer: Mari vinner turneringen, 100\skr$/);
+  });
+
+  it('drops the ignore button once ignored, but still lets you take the bet', () => {
+    const v = tourneyView({ sideBets: [openBet({ declinedIds: ['p1'] })] });
+    render(<SideBetsTab view={v} run={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Ignorer' })).toBeNull();
+    expect(screen.getByText('Ignorert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Vedde imot/ })).toBeTruthy();
+  });
+
+  it('tells you once when a bet you are in is decided, but not about old or unrelated bets', () => {
+    const mine = openBet({ status: 'locked', takers: [{ playerId: 'p1', name: 'Jani' }] });
+    const other = openBet({ id: 'sb-2', status: 'locked', takers: [{ playerId: 'p3', name: 'Ola' }] });
+    const old = { ...mine, id: 'sb-0', status: 'settled' as const, creatorWon: true };
+    const props = { run: vi.fn(), myTurn: false };
+    const { rerender } = render(<SideBetToast view={tourneyView({ sideBets: [old, mine, other] })} {...props} />);
+    expect(screen.queryByText('Sidebet avgjort')).toBeNull();
+    const done = { status: 'settled' as const, creatorWon: false };
+    rerender(<SideBetToast view={tourneyView({ sideBets: [old, { ...mine, ...done }, { ...other, ...done }] })} {...props} />);
+    expect(screen.getByText('Sidebet avgjort')).toBeTruthy();
+    expect(screen.getAllByText('Du vant +100 kr')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(screen.queryByText('Sidebet avgjort')).toBeNull();
+  });
+
+  it('marks the host-only removal apart from withdrawing your own bet', () => {
+    const v = tourneyView({ you: { isHost: true }, sideBets: [openBet(), openBet({ id: 'sb-2', creatorId: 'p1' })] });
+    render(<SideBetsTab view={v} run={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Fjern (vert)' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Trekk tilbake' })).toHaveLength(1);
+  });
+
+  it('keeps the time left when the device clock is wrong', () => {
+    const base = tourneyView({ sideBets: [openBet({ expiresAt: 1_030_000 })] });
+    const v = toDeviceClock({ ...base, clock: { ...base.clock, at: 1_000_000 }, hand: { ...base.hand!, turnEndsAt: 1_010_000 } }, 5_000_000);
+    expect(v.sideBets[0].expiresAt).toBe(5_030_000);
+    expect(v.hand!.turnEndsAt).toBe(5_010_000);
+    expect(v.clock.at).toBe(5_000_000);
   });
 
   it('combines tournament results and settled side bets in formatResults', () => {

@@ -818,13 +818,14 @@ input, textarea { caret-color: var(--lamp-line); }
 .drawer {
   grid-area: drawer;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   background: var(--walnut-900);
   border-left: 1px solid var(--line);
   min-height: 0;
   z-index: 6;
 }
-.drawer__tabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); }
+.drawer__tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); }
 .drawer__tab { border: 0; background: transparent; padding: 10px 10px 11px; font-size: 13.5px; font-weight: 650; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .drawer__tab[aria-selected='true'] { color: var(--bone); border-bottom-color: var(--bone); }
 .drawer__tab:hover { color: var(--bone); }
@@ -1342,9 +1343,11 @@ body:has(.lobby) { overflow: auto; }
 .sb-risk { font-size: 13px; color: var(--muted); }
 .sb-risk b { color: var(--bone); font-weight: 700; }
 
+.sb-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; }
 .sb-list { display: grid; gap: 10px; }
 .sb-item { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .sb-item--void { opacity: 0.65; }
+.sb-item.is-ignored :is(.sb-item__claim, .sb-item__amt) { color: var(--muted); }
 .sb-item__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .sb-item__claim { font-size: 15px; font-weight: 700; color: var(--bone); }
 .sb-item__amt { font-size: 15px; font-weight: 800; white-space: nowrap; color: var(--bone); }
@@ -1353,6 +1356,7 @@ body:has(.lobby) { overflow: auto; }
 .sb-item__outcome.is-up { color: var(--good); }
 .sb-item__outcome.is-down { color: var(--bad); }
 .sb-item__actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.sb-item__host { margin-left: auto; }
 
 .sb-bar {
   display: block; height: 3px; width: 100%; border-radius: 2px;
@@ -1374,7 +1378,13 @@ body:has(.lobby) { overflow: auto; }
   box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.75);
   animation: rise 240ms var(--ease-out) both;
 }
-.sb-toast.is-quiet { opacity: 0.86; }
+.sb-toast__who { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.sb-toast__result { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.25; color: var(--bone); }
+.sb-toast__result.is-up { color: var(--good); }
+.sb-toast__result.is-down { color: var(--bad); }
+/* On your turn the offer shrinks to one line so it never covers your seat or turn timer. */
+.sb-toast--mini { width: auto; margin: 0; padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--bone-2); pointer-events: none; }
+.sb-toast .btn.is-armed, .sb-item .btn.is-armed { border-color: var(--bone); background: rgb(var(--fg-rgb) / 0.18); }
 .sb-toast__top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .sb-toast__time { white-space: nowrap; }
 .sb-toast__claim { margin: 0; font-size: 15px; font-weight: 750; color: var(--bone); line-height: 1.3; }
@@ -1384,6 +1394,7 @@ body:has(.lobby) { overflow: auto; }
 
 @media (max-width: 720px) {
   .sb-toast { left: 12px; right: 12px; bottom: 12px; width: auto; }
+  .sb-toast--mini { right: auto; bottom: auto; top: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sb-toast { animation: none; }

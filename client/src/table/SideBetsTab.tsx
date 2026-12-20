@@ -3,6 +3,7 @@ import type { SideBetKind, SideBetView, TableView } from '../../../shared/types'
 import { formatChips } from '../../../shared/presets';
 import { canTakeSideBet, describeSideBet } from '../../../shared/sidebets';
 import { useNow } from '../lib/media';
+import { SideBetTake } from './SideBetTake';
 
 interface Props {
   view: TableView;
@@ -26,6 +27,20 @@ function formatLeft(ms: number): string {
   return rem ? `${m}m ${rem}s` : `${m} min`;
 }
 
+/** What a finished bet meant for this viewer; null while it is still running. */
+export function sideBetOutcome(bet: SideBetView, meId: string | null, cur: string): { text: string; tone: '' | 'is-up' | 'is-down' } | null {
+  if (bet.status === 'void') return { text: bet.reason ?? 'Annullert', tone: '' };
+  if (bet.status !== 'settled' || bet.creatorWon == null) return null;
+  const pot = bet.amount * bet.takers.length;
+  const isCreator = bet.creatorId === meId;
+  if (isCreator || bet.takers.some((t) => t.playerId === meId)) {
+    const won = bet.creatorWon === isCreator;
+    const sum = formatChips(isCreator ? pot : bet.amount);
+    return won ? { text: `Du vant +${sum} ${cur}`, tone: 'is-up' } : { text: `Du tapte −${sum} ${cur}`, tone: 'is-down' };
+  }
+  return { text: bet.creatorWon ? `${bet.creatorName} vant ${formatChips(pot)} ${cur}` : `${bet.takers.map((t) => t.name).join(', ')} vant`, tone: '' };
+}
+
 export function SideBetsTab({ view, run }: Props) {
   const me = view.players.find((p) => p.id === view.you.playerId) ?? null;
   const cur = view.settings.rules.payout.currency || 'kr';
@@ -44,6 +59,7 @@ export function SideBetsTab({ view, run }: Props) {
   const [amount, setAmount] = useState('100');
   const [maxTakers, setMaxTakers] = useState(1);
   const [windowSeconds, setWindowSeconds] = useState(60);
+  const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const targetChoices = useMemo(
@@ -109,6 +125,7 @@ export function SideBetsTab({ view, run }: Props) {
         maxTakers,
         windowSeconds,
       });
+      setCreating(false);
     } catch {
       // TablePage shows the error toast
     } finally {
@@ -125,9 +142,22 @@ export function SideBetsTab({ view, run }: Props) {
 
   return (
     <div className="drawer__body">
-      {canCreate ? (
+      {!canCreate && (
+        <p className="drawer__note">
+          {view.status === 'waiting'
+            ? 'Sidebets åpner så snart turneringen starter.'
+            : view.status === 'finished'
+              ? 'Turneringen er ferdig. Se sluttresultatet i Regnskap.'
+              : 'Velg et sete ved bordet for å foreslå eller ta sidebets.'}
+        </p>
+      )}
+
+      {canCreate && creating && (
         <form className="sb-form" onSubmit={submit}>
-          <h3 className="drawer__h">Ny utfordring (1:1)</h3>
+          <div className="sb-head">
+            <h3 className="drawer__h">Ny utfordring (1:1)</h3>
+            <button type="button" className="btn btn--fold btn--sm" onClick={() => setCreating(false)}>Avbryt</button>
+          </div>
           <div className="seg" role="group" aria-label="Type sidebet">
             {([
               ['winner', 'Vinner'],
@@ -141,7 +171,7 @@ export function SideBetsTab({ view, run }: Props) {
           <div className="sb-form__row">
             <label className="field">
               <span className="field__label">
-                {kind === 'winner' ? 'Hvem vinner?' : kind === 'next_out' ? 'Hvem ryker ut neste?' : 'Holder lengst'}
+                {kind === 'winner' ? 'Hvem vinner?' : kind === 'next_out' ? 'Hvem ryker ut neste?' : 'Hvem holder lengst?'}
               </span>
               <select value={targetId} onChange={(e) => setTargetId(e.target.value)} disabled={targetChoices.length === 0}>
                 {targetChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -149,7 +179,7 @@ export function SideBetsTab({ view, run }: Props) {
             </label>
             {kind === 'last_longer' && (
               <label className="field">
-                <span className="field__label">Mot spiller</span>
+                <span className="field__label">Lenger enn</span>
                 <select value={otherId} onChange={(e) => setOtherId(e.target.value)} disabled={otherChoices.length === 0}>
                   {otherChoices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
@@ -212,18 +242,15 @@ export function SideBetsTab({ view, run }: Props) {
             </button>
           </div>
         </form>
-      ) : (
-        <p className="drawer__note">
-          {view.status === 'waiting'
-            ? 'Sidebets åpner så snart turneringen starter.'
-            : view.status === 'finished'
-              ? 'Turneringen er ferdig. Se sluttresultatet i Regnskap.'
-              : 'Velg et sete ved bordet for å foreslå eller ta sidebets.'}
-        </p>
       )}
 
       <section className="sb-list">
-        <h3 className="drawer__h">Åpne og aktive</h3>
+        <div className="sb-head">
+          <h3 className="drawer__h">Åpne og aktive</h3>
+          {canCreate && !creating && (
+            <button type="button" className="btn btn--quiet btn--sm" onClick={() => setCreating(true)}>Ny utfordring</button>
+          )}
+        </div>
         {activeBets.length === 0 ? (
           <p className="drawer__note">Ingen aktive sidebets akkurat nå.</p>
         ) : activeBets.map((b) => (
@@ -250,30 +277,14 @@ function SideBetCard({ bet, meId, isHost, cur, now, run }: {
   const leftMs = open ? Math.max(0, bet.expiresAt - now) : 0;
   const frac = open && bet.windowMs > 0 ? Math.min(1, leftMs / bet.windowMs) : 0;
   const canTake = canTakeSideBet(bet, meId) && leftMs > 0;
-  const canCancel = open && (bet.creatorId === meId || isHost);
-  const myTaken = !!meId && bet.takers.some((t) => t.playerId === meId);
-  const totalPot = bet.amount * bet.takers.length;
+  const ignored = canTake && !!meId && bet.declinedIds.includes(meId);
+  const mine = bet.creatorId === meId;
+  const canCancel = open && (mine || isHost);
 
-  let outcomeText: string | null = null;
-  let outcomeClass = '';
-  if (bet.status === 'settled' && bet.creatorWon != null) {
-    if (bet.creatorId === meId) {
-      outcomeText = bet.creatorWon ? `Du vant +${formatChips(totalPot)} ${cur}` : `Du tapte −${formatChips(totalPot)} ${cur}`;
-      outcomeClass = bet.creatorWon ? 'is-up' : 'is-down';
-    } else if (myTaken) {
-      outcomeText = !bet.creatorWon ? `Du vant +${formatChips(bet.amount)} ${cur}` : `Du tapte −${formatChips(bet.amount)} ${cur}`;
-      outcomeClass = !bet.creatorWon ? 'is-up' : 'is-down';
-    } else {
-      outcomeText = bet.creatorWon
-        ? `${bet.creatorName} vant ${formatChips(totalPot)} ${cur}`
-        : `${bet.takers.map((t) => t.name).join(', ')} vant`;
-    }
-  } else if (bet.status === 'void') {
-    outcomeText = bet.reason ?? 'Annullert';
-  }
+  const outcome = sideBetOutcome(bet, meId, cur);
 
   return (
-    <article className={`sb-item sb-item--${bet.status}`}>
+    <article className={`sb-item sb-item--${bet.status} ${ignored ? 'is-ignored' : ''}`}>
       <div className="sb-item__head">
         <span className="sb-item__claim">{describeSideBet(bet)}</span>
         <span className="sb-item__amt">{formatChips(bet.amount)} {cur}</span>
@@ -285,32 +296,33 @@ function SideBetCard({ bet, meId, isHost, cur, now, run }: {
           ? <span>Mot: {bet.takers.map((t) => t.name).join(', ')}{bet.maxTakers > 1 ? ` (${bet.takers.length}/${bet.maxTakers})` : ''}</span>
           : <span>Venter på motpart{bet.maxTakers > 1 ? ` (0/${bet.maxTakers})` : ''}</span>}
         {open && <><span>·</span><span>{formatLeft(leftMs)}</span></>}
+        {ignored && <><span>·</span><span>Ignorert</span></>}
       </p>
       {open && (
         <span className="sb-bar" aria-hidden="true">
           <span style={{ transform: `scaleX(${frac})` }} />
         </span>
       )}
-      {outcomeText && (
-        <p className={`sb-item__outcome ${outcomeClass}`}>
-          {outcomeText}{bet.status === 'settled' && bet.reason ? ` · ${bet.reason}` : ''}
+      {outcome && (
+        <p className={`sb-item__outcome ${outcome.tone}`}>
+          {outcome.text}{bet.status === 'settled' && bet.reason ? ` · ${bet.reason}` : ''}
         </p>
       )}
       {(canTake || canCancel) && (
         <div className="sb-item__actions">
           {canTake && (
             <>
-              <button className="btn btn--quiet btn--sm" onClick={() => void run('sidebet:take', bet.id)}>
-                Vedde imot · {formatChips(bet.amount)} {cur}
-              </button>
-              <button className="btn btn--fold btn--sm" onClick={() => void run('sidebet:decline', bet.id)}>
-                Ignorer
-              </button>
+              <SideBetTake price={`${formatChips(bet.amount)} ${cur}`} onTake={() => void run('sidebet:take', bet.id)} />
+              {!ignored && (
+                <button className="btn btn--fold btn--sm" onClick={() => void run('sidebet:decline', bet.id)}>
+                  Ignorer
+                </button>
+              )}
             </>
           )}
           {canCancel && (
-            <button className="btn btn--fold btn--sm" onClick={() => void run('sidebet:cancel', bet.id)}>
-              {bet.takers.length === 0 ? 'Trekk tilbake' : 'Lukk for flere'}
+            <button className={`btn btn--sm ${mine ? 'btn--fold' : 'btn--danger sb-item__host'}`} onClick={() => void run('sidebet:cancel', bet.id)}>
+              {bet.takers.length > 0 ? 'Lukk for flere' : mine ? 'Trekk tilbake' : 'Fjern'}{mine ? '' : ' (vert)'}
             </button>
           )}
         </div>

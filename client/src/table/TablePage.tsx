@@ -3,6 +3,7 @@ import { Crown, Link2, Pause, Play, Smartphone } from 'lucide-react';
 import type { TableView } from '../../../shared/types';
 import { formatChips } from '../../../shared/presets';
 import { call, prefs, socket, tokens } from '../lib/socket';
+import { toDeviceClock } from '../lib/clock';
 import { mesh, useMedia, useNow } from '../lib/media';
 import { fakeCam } from '../lib/fakecam';
 import { chipSound, flipSound, heartbeatSound, rareHandSound, switchOffSound, unlockAudio, yourTurnSound } from '../lib/sound';
@@ -150,7 +151,7 @@ export function TablePage({ tableId, navigate }: { tableId: string; navigate: (p
     };
     const onState = (v: TableView) => {
       mesh.setIdentity(v.you.playerId);
-      setView(v);
+      setView(toDeviceClock(v));
     };
     const onClosed = () => setFatal('Verten har stengt bordet.');
     const onConnect = () => { setConnected(true); join(); };
