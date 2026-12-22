@@ -379,7 +379,7 @@ for (const boardSize of [0, 3, 4, 5]) {
   } });
   assert(split.includes(`${third.name} betaler meg (${winner.name}) 200 kr\n${third.name} betaler ${second.name} 100 kr`), 'split payment settles both net winners');
   assert(split.split(' betaler ').length === 3, 'break-even players owe nothing');
-  const { rankedResults, seasonStandings, statRates } = await import('../shared/results');
+  const { rankedResults, playStyle, seasonStandings, statRates } = await import('../shared/results');
   const rows = rankedResults(view);
   deepStrictEqual(rows.map((p) => p.net), [900, -300, -300, -300]);
   const night = { id: t.id, name: 'Friday', finishedAt: t.finishedAt!, year: 2026, currency: 'kr', players: rows };
@@ -398,6 +398,10 @@ for (const boardSize of [0, 3, 4, 5]) {
   const r = statRates(mixed.stats);
   assert(r.wtsd === 0.5 && r.wsd === 0.5 && r.af === 2, 'showdown and aggression rates count only nights that recorded them');
   assert(statRates(stats).wtsd === null && statRates(stats).af === null, 'older nights have no showdown or aggression rates');
+  const style = (vpipHands: number, postflopAggr?: number, hands = 100) =>
+    playStyle({ hands, vpipHands, pfrHands: 0, showdownsWon: 0, biggestPot: 0, postflopAggr, postflopCalls: postflopAggr == null ? undefined : 10 });
+  assert(style(24, 21) === 'Tight, aggressiv' && style(25, 20) === 'Løs, balansert' && style(59, 10) === 'Løs, balansert' && style(60, 9) === 'Veldig løs, passiv', 'play style boundaries');
+  assert(style(60) === 'Veldig løs' && style(0, 5) === null && style(20, 5, 39) === null, 'play style without AF, VPIP or enough hands');
   deepStrictEqual(season[0].stats, { hands: 12, vpipHands: 5, pfrHands: 3, showdownsWon: 2, biggestPot: 800, handsWon: 0 });
   t.dispose();
 }

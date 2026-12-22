@@ -46,12 +46,13 @@ export function statRates(s: PlayerStats) {
   };
 }
 
-/** A loose read of playing style from VPIP and PFR, once there are enough hands to say anything. */
+/** A loose read of playing style from VPIP and AF, once there are enough hands to say anything. */
 export function playStyle(s: PlayerStats): string | null {
-  if (s.hands < 40 || !s.vpipHands) return null;
-  const vpip = s.vpipHands / s.hands;
-  const aggressive = s.pfrHands / s.vpipHands >= 0.5;
-  return `${vpip < 0.25 ? 'Tight' : 'Løs'}, ${aggressive ? 'aggressiv' : 'passiv'}`;
+  const { vpip, af } = statRates(s);
+  if (s.hands < 40 || !vpip) return null;
+  const range = vpip < 0.25 ? 'Tight' : vpip < 0.6 ? 'Løs' : 'Veldig løs';
+  if (af == null) return range;
+  return `${range}, ${af > 2 ? 'aggressiv' : af < 1 ? 'passiv' : 'balansert'}`;
 }
 
 export interface SeasonNight {

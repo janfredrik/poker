@@ -52,7 +52,7 @@ const TERMS: { term: string; full?: string; text: string }[] = [
   { term: 'W$SD', full: 'Won money at showdown', text: 'Andelen av spillerens showdowns som ga chips tilbake. En delt pott teller som vunnet.' },
   { term: 'Vunne hender', text: 'Andelen hender spilleren vant chips i, med eller uten showdown.' },
   { term: 'Største pott', text: 'Flest chips spilleren vant i én hånd, uten den delen av en bet som ingen callet.' },
-  { term: 'Spillestil', text: 'Tight eller løs ut fra VPIP (grense 25 %), aggressiv eller passiv ut fra om minst halvparten av VPIP-hendene var raise. Vises fra 40 hender.' },
+  { term: 'Spillestil', text: 'Tight under 25 % VPIP, løs fra 25 % og veldig løs fra 60 %. Aggressiv med AF over 2, passiv under 1 og balansert imellom. Uten AF vises bare den første delen. Vises fra 40 hender.' },
 ];
 
 function Explainer({ id }: { id: string }) {
