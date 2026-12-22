@@ -33,7 +33,6 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
   const isHost = view.you.isHost;
   const me = view.players.find((p) => p.id === view.you.playerId);
   const pending = view.players.filter((p) => p.status === 'pending');
-  const isTourney = view.settings.rules.levelMinutes > 0;
   const openSideBets = view.sideBets.filter(
     (b) => canTakeSideBet(b, view.you.playerId) && (!view.you.playerId || !b.declinedIds.includes(view.you.playerId)),
   ).length;
@@ -55,9 +54,9 @@ export function Drawer({ view, tab, setTab, run, onClose }: Props) {
   };
 
   const tabs: readonly (readonly [DrawerTab, string])[] = [
-    ['log', 'Logg og chat'],
+    ['log', 'Logg'],
     ['ledger', 'Regnskap'],
-    ...(isTourney ? [['sidebets', openSideBets ? `Sidebets · ${openSideBets}` : 'Sidebets'] as const] : []),
+    ['sidebets', openSideBets ? `Sidebets · ${openSideBets}` : 'Sidebets'],
     ['players', isHost && pending.length ? `Spillere · ${pending.length}` : 'Spillere'],
     ['rules', 'Regler'],
   ];
@@ -248,7 +247,6 @@ function Settlement({ view }: { view: TableView }) {
           </tbody>
         </table>
       )}
-      <p className="drawer__note">Appen regner ut hvem som skylder hva. Dere gjør opp dere imellom.</p>
     </section>
   );
 }

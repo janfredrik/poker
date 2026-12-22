@@ -47,15 +47,17 @@ function openBet(over: Partial<SideBetView> = {}): SideBetView {
 }
 
 describe('SideBetsTab', () => {
-  it('shows live max risk and submits custom response window + max takers', async () => {
+  it('shows live auto-odds risk/reward and submits custom response window + max takers', async () => {
     const run = vi.fn().mockResolvedValue(undefined);
     render(<SideBetsTab view={tourneyView()} run={run} />);
 
     expect(screen.queryByLabelText('Maks motparter')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ny utfordring' }));
     fireEvent.change(screen.getByLabelText('Maks motparter'), { target: { value: '3' } });
-    expect(screen.getByText(/Maks risiko:/)).toBeTruthy();
-    expect(screen.getByText(/300 kr/)).toBeTruthy();
+    const risk = screen.getByText(/Risiko:/);
+    expect(risk.textContent).toMatch(/Risiko:\s*300\skr/);
+    expect(risk.textContent).toMatch(/Mulig gevinst:\s*\+900\skr/);
+    expect(risk.textContent).toMatch(/Motpart legger 300\skr/);
 
     fireEvent.click(screen.getByRole('button', { name: '2 min' }));
     fireEvent.click(screen.getByRole('button', { name: 'Legg ut' }));
@@ -64,10 +66,53 @@ describe('SideBetsTab', () => {
       kind: 'winner',
       targetId: 'p1',
       otherId: null,
+      handsLimit: null,
+      flopProp: null,
+      autoOdds: true,
       amount: 100,
       maxTakers: 3,
       windowSeconds: 120,
     });
+  });
+
+  it('enforces 10–1000 stake bounds and lets creator toggle 1:1 odds', () => {
+    const run = vi.fn().mockResolvedValue(undefined);
+    render(<SideBetsTab view={tourneyView()} run={run} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ny utfordring' }));
+
+    const input = screen.getByLabelText('Innsats i kr');
+    const submit = screen.getByRole('button', { name: 'Legg ut' }) as HTMLButtonElement;
+
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText(/Innsats må være mellom 10 og 1 000 kr/)).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: '1500' } });
+    expect(submit.disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: '1:1' }));
+    fireEvent.click(submit);
+    expect(run).toHaveBeenCalledWith('sidebet:create', expect.objectContaining({ autoOdds: false, amount: 100 }));
+  });
+
+  it('shows taker stake and odds in SideBetToast for asymmetric auto-odds bets', () => {
+    const run = vi.fn().mockResolvedValue(undefined);
+    const v = tourneyView({ sideBets: [openBet({ amount: 100, takerAmount: 300, odds: 4 })] });
+    render(<SideBetToast view={v} run={run} myTurn={false} />);
+
+    expect(screen.getByText(/Du legger 300 for å vinne 100 kr \(4\.0x\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Vedde imot · 300 kr/ })).toBeTruthy();
+  });
+
+  it('offers flop props in cash games', () => {
+    const cashRules = structuredClone(BUILT_IN_RULESETS.find((r) => r.levelMinutes === 0)!);
+    const run = vi.fn().mockResolvedValue(undefined);
+    render(<SideBetsTab view={tourneyView({ settings: { name: 'Cash', maxSeats: 9, requireApproval: false, rules: cashRules } })} run={run} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ny utfordring' }));
+    expect(screen.getByLabelText('Flopp-hendelse')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Legg ut' }));
+    expect(run).toHaveBeenCalledWith('sidebet:create', expect.objectContaining({ kind: 'flop_prop', flopProp: 'pair', autoOdds: true }));
   });
 
   it('shows SideBetToast for incoming open challenge and handles take / ignore', () => {

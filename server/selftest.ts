@@ -5,6 +5,7 @@ process.env.DATA_DIR = process.env.DATA_DIR ?? '/tmp/poker-selftest';
 const { Table } = await import('./table');
 const { bestHand, madeHandName } = await import('./cards');
 const { BUILT_IN_RULESETS } = await import('../shared/presets');
+const { sideBetNets } = await import('../shared/sidebets');
 const rs = (id: string) => BUILT_IN_RULESETS.find((r) => r.id === id)!;
 
 let failures = 0;
@@ -783,6 +784,144 @@ for (const boardSize of [0, 3, 4, 5]) {
   const wAfter = t.sideBets.find((b) => b.id === wBet.id)!;
   assert(wAfter.status === 'settled' && wAfter.creatorWon === false, 'sidebet: winner bet resolves when target is eliminated');
   t.dispose();
+}
+
+// Auto-odds, 10..1000 bounds, and new side bet kinds (hands_to_out, next_rebuy, bounty, flop_prop)
+{
+  const rules = structuredClone(rs('friday-300'));
+  rules.rebuy.enabled = true;
+  rules.rebuy.untilLevel = 1;
+  rules.rebuy.untilMinutes = 0;
+  rules.rebuy.maxStackToRebuy = rules.startingStack * 2;
+  const t = new Table({ name: 'Sidebets+', maxSeats: 9, requireApproval: false, rules });
+  const ps = ['Ada', 'Bo', 'Cid', 'Dag'].map((name, i) => {
+    const p = t.createPlayer(name, i === 0);
+    p.connections = 1;
+    t.requestSeat(p, i + 1, name, rules.startingStack);
+    return p;
+  });
+  const [ada, bo, cid, dag] = ps;
+  t.start(ada.id);
+  for (let i = 0; i < 200 && !t.hand; i++) await sleep(2);
+
+  // Stake bounds 10..1000
+  throws(() => t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 9 }), 'sidebet: rejects below 10');
+  throws(() => t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 1001 }), 'sidebet: rejects above 1000');
+
+  // Auto-odds default vs 1:1
+  const auto = t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 100 });
+  assert((auto.takerAmount ?? 0) > 100 && (auto.odds ?? 0) > 2, 'sidebet: auto-odds gives underdog > 1:1');
+  const even = t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 100, autoOdds: false });
+  assert(even.takerAmount === 100 && even.odds === 2, 'sidebet: autoOdds=false gives 1:1');
+  t.cancelSideBet(ada.id, auto.id);
+  t.cancelSideBet(ada.id, even.id);
+
+  // Asymmetric net calculation always sums to 0
+  const nets = sideBetNets([
+    { status: 'settled', creatorId: ada.id, amount: 100, takerAmount: 300, takers: [{ playerId: bo.id, name: 'Bo' }, { playerId: cid.id, name: 'Cid' }], creatorWon: true },
+  ]);
+  assert(nets[ada.id] === 600 && nets[bo.id] === -300 && nets[cid.id] === -300, 'sidebet: asymmetric nets settle cleanly');
+
+  // next_rebuy: self-target blocked, settles when someone rebuys
+  throws(() => t.createSideBet(ada.id, { kind: 'next_rebuy', targetId: ada.id, amount: 50 }), 'sidebet: cannot bet self next_rebuy');
+  const rbBet = t.createSideBet(ada.id, { kind: 'next_rebuy', targetId: bo.id, amount: 50 });
+  t.takeSideBet(cid.id, rbBet.id);
+  // Fold current hand so Bo is not in a live hand and can rebuy
+  while (t.hand && !t.hand.finished) {
+    const actor = t.players.find((p) => t.legal(p.id))!;
+    t.act(actor.id, 'fold');
+  }
+  t.rebuy(bo, rules.rebuy.amount);
+  const rbAfter = t.sideBets.find((b) => b.id === rbBet.id)!;
+  assert(rbAfter.status === 'settled' && rbAfter.creatorWon === true, 'sidebet: next_rebuy settles on rebuy');
+
+  // next_rebuy voids when rebuy window closes
+  const rbVoid = t.createSideBet(ada.id, { kind: 'next_rebuy', targetId: cid.id, amount: 50 });
+  t.takeSideBet(bo.id, rbVoid.id);
+  t.setLevel(ada.id, 1); // level 2 > untilLevel (1)
+  t.tick(Date.now());
+  assert(t.sideBets.find((b) => b.id === rbVoid.id)?.status === 'void', 'sidebet: next_rebuy voids when rebuy closes');
+
+  // bounty: target cannot bet against themselves
+  const bBet = t.createSideBet(ada.id, { kind: 'bounty', targetId: bo.id, amount: 50 });
+  throws(() => t.takeSideBet(bo.id, bBet.id), 'sidebet: bounty target cannot take bet against self');
+  t.cancelSideBet(ada.id, bBet.id);
+
+  // bounty: a bust during the rebuy period settles, to the right player, once the rebuys close
+  {
+    t.setLevel(ada.id, 0);
+    const late = t.createSideBet(ada.id, { kind: 'bounty', targetId: bo.id, amount: 50 });
+    t.takeSideBet(cid.id, late.id);
+    const rb = t.createSideBet(ada.id, { kind: 'next_rebuy', targetId: bo.id, amount: 50 });
+    dag.stack = 0;
+    dag.bustedBy = [bo.id];
+    throws(() => t.takeSideBet(dag.id, rb.id), 'sidebet: a busted player cannot bet on the next rebuy');
+    t.setLevel(ada.id, 1);
+    t.tick(Date.now());
+    const s = t.sideBets.find((b) => b.id === late.id)!;
+    assert(dag.place === 4 && s.status === 'settled' && s.creatorWon === true, 'sidebet: bounty settles when a late elimination becomes final');
+  }
+
+  // auto-odds count the chips already in the pot
+  {
+    for (let i = 0; i < 200 && (!t.hand || t.hand.finished); i++) await sleep(2);
+    const odds = () => {
+      const b = t.createSideBet(ada.id, { kind: 'winner', targetId: bo.id, amount: 100 });
+      t.cancelSideBet(ada.id, b.id);
+      return b.takerAmount;
+    };
+    const before = odds();
+    const hp = t.hand!.players.find((x) => x.id === bo.id)!;
+    const moved = Math.floor(bo.stack / 2);
+    bo.stack -= moved; hp.contrib += moved;
+    assert(odds() === before, 'sidebet: auto-odds count chips in the pot');
+    bo.stack += moved; hp.contrib -= moved;
+  }
+
+  // hands_to_out: settles as loss when N hands finish without elimination
+  const hBet = t.createSideBet(ada.id, { kind: 'hands_to_out', amount: 50, handsLimit: 2 });
+  t.takeSideBet(cid.id, hBet.id);
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 200 && (!t.hand || t.hand.finished); i++) await sleep(2);
+    while (t.hand && !t.hand.finished) {
+      const actor = t.players.find((p) => t.legal(p.id))!;
+      t.act(actor.id, 'fold');
+    }
+  }
+  const hAfter = t.sideBets.find((b) => b.id === hBet.id)!;
+  assert(hAfter.status === 'settled' && hAfter.creatorWon === false, 'sidebet: hands_to_out loses when limit passes without bust');
+  t.dispose();
+
+  // flop_prop works in cash games and settles on the next hand's flop (never the current hand)
+  const cashRules = structuredClone(BUILT_IN_RULESETS.find((r) => r.levelMinutes === 0)!);
+  const ct = new Table({ name: 'CashFlop', maxSeats: 9, requireApproval: false, rules: cashRules });
+  const c1 = ct.createPlayer('Ada', true); c1.connections = 1; ct.requestSeat(c1, 1, 'Ada', cashRules.startingStack);
+  const c2 = ct.createPlayer('Bo', false); c2.connections = 1; ct.requestSeat(c2, 2, 'Bo', cashRules.startingStack);
+  ct.start(c1.id);
+  for (let i = 0; i < 200 && !ct.hand; i++) await sleep(2);
+  throws(() => ct.createSideBet(c1.id, { kind: 'winner', targetId: c1.id, amount: 50 }), 'sidebet: tourney-only kind blocked in cash game');
+  const fBet = ct.createSideBet(c1.id, { kind: 'flop_prop', flopProp: 'red', amount: 100 });
+  assert(fBet.takerAmount === 100 && fBet.odds === 2, 'sidebet: red flop prop is 2.0x (1:1)');
+  ct.takeSideBet(c2.id, fBet.id);
+  // Reach flop on CURRENT hand -> should NOT settle fBet
+  while (ct.hand && !ct.hand.finished && ct.hand.street === 'preflop') {
+    const actor = ct.players.find((p) => ct.legal(p.id))!;
+    ct.act(actor.id, 'call');
+  }
+  assert(ct.sideBets.find((b) => b.id === fBet.id)?.status === 'locked', 'sidebet: flop_prop ignores current hand flop');
+  // Finish current hand and reach flop on NEXT hand -> must settle fBet
+  while (ct.hand && !ct.hand.finished) {
+    const actor = ct.players.find((p) => ct.legal(p.id))!;
+    ct.act(actor.id, 'fold');
+  }
+  for (let i = 0; i < 200 && (!ct.hand || ct.hand.finished); i++) await sleep(2);
+  while (ct.hand && !ct.hand.finished && ct.hand.street === 'preflop') {
+    const actor = ct.players.find((p) => ct.legal(p.id))!;
+    ct.act(actor.id, 'call');
+  }
+  const fAfter = ct.sideBets.find((b) => b.id === fBet.id)!;
+  assert(fAfter.status === 'settled' && fAfter.reason?.startsWith('Flopp: '), 'sidebet: flop_prop settles on next hand flop');
+  ct.dispose();
 }
 
 // Rebuy countdown when the limit is a level: starts on that level, includes the break after it, and ends at 0.

@@ -122,6 +122,8 @@ export interface PublicPlayer {
   inHand: boolean;
   hasCards: boolean;
   bet: number;
+  /** Chips put in the live hand so far, 0 once folded or finished. */
+  committed: number;
   folded: boolean;
   allIn: boolean;
   lastAction: string | null;
@@ -237,7 +239,16 @@ export interface ResultsView {
   paid: Record<string, number>;
 }
 
-export type SideBetKind = 'winner' | 'next_out' | 'last_longer';
+export type SideBetKind =
+  | 'winner'
+  | 'next_out'
+  | 'last_longer'
+  | 'hands_to_out'
+  | 'next_rebuy'
+  | 'bounty'
+  | 'flop_prop';
+
+export type FlopProp = 'pair' | 'ace' | 'monochrome' | 'red';
 export type SideBetStatus = 'open' | 'locked' | 'settled' | 'void';
 
 export interface SideBetView {
@@ -245,14 +256,24 @@ export interface SideBetView {
   kind: SideBetKind;
   creatorId: string;
   creatorName: string;
-  /** Target player (winner / next_out / A in last_longer). */
+  /** Target player (winner / next_out / last_longer A / next_rebuy / bounty). Empty for table-wide bets. */
   targetId: string;
   targetName: string;
   /** Second player for last_longer (A lasts longer than B). */
   otherId: string | null;
   otherName: string | null;
-  /** Stake per challenger in table currency (1:1). */
+  /** Threshold in hands for hands_to_out. */
+  handsLimit?: number | null;
+  /** Reference hand number (starting hand for hands_to_out, earliest eligible hand for flop_prop). */
+  startHand?: number | null;
+  /** Condition for flop_prop. */
+  flopProp?: FlopProp | null;
+  /** Creator's stake per challenger in table currency. */
   amount: number;
+  /** Each taker's stake in table currency (equals amount for 1:1). */
+  takerAmount?: number;
+  /** Decimal odds for creator (e.g. 2 = 1:1, 4 = 100 kr wins 300 kr). */
+  odds?: number;
   maxTakers: number;
   takers: { playerId: string; name: string }[];
   declinedIds: string[];

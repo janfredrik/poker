@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SideBetView, TableView } from '../../../shared/types';
 import { formatChips } from '../../../shared/presets';
-import { canTakeSideBet, describeSideBet, sideBetNets } from '../../../shared/sidebets';
+import { canTakeSideBet, describeSideBet, formatOdds, sideBetNets, takerStakeOf } from '../../../shared/sidebets';
 import { useNow } from '../lib/media';
 import { SideBetTake } from './SideBetTake';
 import { sideBetOutcome } from './SideBetsTab';
@@ -61,15 +61,16 @@ export function SideBetToast({ view, run, myTurn }: Props) {
     const b = view.sideBets.find((x) => x.id === n.id);
     if (!b) return [];
     const said = n.takerId
-      ? { text: `${b.takers.find((t) => t.playerId === n.takerId)?.name} vedder imot · ${formatChips(b.amount)} ${cur}`, tone: '' }
+      ? { text: `${b.takers.find((t) => t.playerId === n.takerId)?.name} vedder imot · ${formatChips(takerStakeOf(b))} ${cur}`, tone: '' }
       : sideBetOutcome(b, meId, cur)!;
     return [{ key: `${n.id}:${n.takerId ?? ''}`, claim: describeSideBet(b), ...said }];
   });
   const title = !results.length ? 'Sidebet godtatt' : results.length < items.length ? 'Sidebets' : items.length > 1 ? 'Sidebets avgjort' : 'Sidebet avgjort';
+  const takerStake = bet ? takerStakeOf(bet) : 0;
   // Always mounted, and without the countdown, so screen readers hear each message once.
   const announcement = (
     <p className="sr-only" role="status">
-      {items.length ? items.map((o) => `${o.claim}: ${o.text}`).join('. ') : bet && `${bet.creatorName} utfordrer: ${describeSideBet(bet)}, ${formatChips(bet.amount)} ${cur}`}
+      {items.length ? items.map((o) => `${o.claim}: ${o.text}`).join('. ') : bet && `${bet.creatorName} utfordrer: ${describeSideBet(bet)}, ${formatChips(takerStake)} ${cur}`}
     </p>
   );
   if (items.length) {
@@ -104,7 +105,7 @@ export function SideBetToast({ view, run, myTurn }: Props) {
       <>
         {announcement}
         <p className="sb-toast sb-toast--mini" aria-hidden="true">
-          Sidebet · {formatChips(bet.amount)} {cur}{active.length > 1 ? ` · +${active.length - 1}` : ''}
+          Sidebet · {formatChips(takerStake)} {cur}{active.length > 1 ? ` · +${active.length - 1}` : ''}
         </p>
       </>
     );
@@ -113,6 +114,7 @@ export function SideBetToast({ view, run, myTurn }: Props) {
   const leftMs = Math.max(0, bet.expiresAt - now);
   const frac = bet.windowMs > 0 ? Math.min(1, leftMs / bet.windowMs) : 0;
   const secs = Math.max(1, Math.ceil(leftMs / 1000));
+  const oddsLabel = formatOdds(bet);
 
   return (
     <>
@@ -126,13 +128,16 @@ export function SideBetToast({ view, run, myTurn }: Props) {
         </div>
         <p className="sb-toast__claim">{describeSideBet(bet)}</p>
         <p className="sb-toast__sub">
-          {formatChips(bet.amount)} {cur} (1:1){bet.maxTakers > 1 ? ` · ${bet.takers.length}/${bet.maxTakers} tatt` : ''}
+          {takerStake !== bet.amount
+            ? `Du legger ${formatChips(takerStake)} for å vinne ${formatChips(bet.amount)} ${cur} (${oddsLabel})`
+            : `${formatChips(bet.amount)} ${cur} (1:1)`}
+          {bet.maxTakers > 1 ? ` · ${bet.takers.length}/${bet.maxTakers} tatt` : ''}
         </p>
         <span className="sb-bar" aria-hidden="true">
           <span style={{ transform: `scaleX(${frac})` }} />
         </span>
         <div className="sb-toast__actions">
-          <SideBetTake key={bet.id} price={`${formatChips(bet.amount)} ${cur}`} onTake={() => void run('sidebet:take', bet.id)} />
+          <SideBetTake key={bet.id} price={`${formatChips(takerStake)} ${cur}`} onTake={() => void run('sidebet:take', bet.id)} />
           <button className="btn btn--fold btn--sm" onClick={() => void run('sidebet:decline', bet.id)}>
             Ignorer
           </button>

@@ -7,7 +7,7 @@ export function player(over: Partial<PublicPlayer> = {}): PublicPlayer {
     id: 'p1', name: 'Jani', seat: 1, requestedSeat: null, requestedBuyIn: 0, stack: 1000,
     status: 'seated', sittingOut: false, connected: true, awaySince: null, isHost: false, bot: false,
     camOn: false, micOn: false, rebuys: 0, addOnTaken: false, timeBankMs: 0, place: null, handsWon: 0,
-    inHand: true, hasCards: true, bet: 0, folded: false, allIn: false, lastAction: null, shownCards: null, equity: null,
+    inHand: true, hasCards: true, bet: 0, committed: 0, folded: false, allIn: false, lastAction: null, shownCards: null, equity: null,
     ...over,
   };
 }

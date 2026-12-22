@@ -333,15 +333,22 @@ io.on('connection', (raw) => {
   s.on('player:rabbit', (handNumber: number, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.rabbitHunt(p.id, handNumber); }));
   s.on('player:media', (m: { camOn: boolean; micOn: boolean }, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.setMedia(p, m?.camOn, m?.micOn); }));
 
-  s.on('sidebet:create', (input: { kind?: string; targetId?: string; otherId?: string | null; amount?: number; maxTakers?: number; windowSeconds?: number }, ack: Ack) => guard(ack, () => {
+  s.on('sidebet:create', (input: {
+    kind?: string; targetId?: string; otherId?: string | null; amount?: number;
+    maxTakers?: number; windowSeconds?: number; autoOdds?: boolean;
+    handsLimit?: number | null; flopProp?: string | null;
+  }, ack: Ack) => guard(ack, () => {
     const { t, p } = me();
     return t.createSideBet(p.id, {
       kind: String(input?.kind ?? ''),
-      targetId: String(input?.targetId ?? ''),
+      targetId: input?.targetId ? String(input.targetId) : '',
       otherId: input?.otherId ? String(input.otherId) : null,
       amount: Number(input?.amount ?? 0),
       maxTakers: input?.maxTakers != null ? Number(input.maxTakers) : 1,
       windowSeconds: input?.windowSeconds != null ? Number(input.windowSeconds) : 60,
+      autoOdds: input?.autoOdds !== false,
+      handsLimit: input?.handsLimit != null ? Number(input.handsLimit) : null,
+      flopProp: input?.flopProp ? String(input.flopProp) : null,
     });
   }));
   s.on('sidebet:take', (betId: string, ack: Ack) => guard(ack, () => { const { t, p } = me(); t.takeSideBet(p.id, String(betId ?? '')); }));

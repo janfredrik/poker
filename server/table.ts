@@ -1,11 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { emptyStats, type PlayerStats } from '../shared/results';
-import { canTakeSideBet, describeSideBet } from '../shared/sidebets';
+import {
+  canTakeSideBet, computeSideBetTerms, describeSideBet, formatOdds,
+  SIDEBET_MAX_AMOUNT, SIDEBET_MIN_AMOUNT, takerStakeOf, TOURNAMENT_ONLY_KINDS,
+} from '../shared/sidebets';
 import { bestHand, madeHandName, shuffledDeck } from './cards';
 import { allInEquity } from './equity';
 import { formatChips as fc, payoutAmounts, sanitizeRules } from '../shared/presets';
 import type {
-  BlindLevel, Card, ClockView, HandView, LedgerRow, Legal, LogEntry, PlayerStatus,
+  BlindLevel, Card, ClockView, FlopProp, HandView, LedgerRow, Legal, LogEntry, PlayerStatus,
   PublicPlayer, RebuyOffer, ResultsView, SideBetKind, SideBetStatus, SideBetView, Street, TableSettings, TableView, WinnerView,
 } from '../shared/types';
 
@@ -39,6 +42,8 @@ export interface Player {
   stats?: PlayerStats;
   /** Ids of players this player busted, one entry per bust (rebuys can repeat a name). */
   knockouts?: string[];
+  /** Who won the pot that busted them; cleared when they are dealt in again. */
+  bustedBy?: string[];
   /** Strongest hand this player showed down. */
   bestHand?: { score: number; name: string; cards: Card[] };
   /** Played by the server (demo tables). */
@@ -113,7 +118,12 @@ export interface SideBet {
   creatorId: string;
   targetId: string;
   otherId: string | null;
+  handsLimit?: number | null;
+  startHand?: number | null;
+  flopProp?: FlopProp | null;
   amount: number;
+  takerAmount?: number;
+  odds?: number;
   maxTakers: number;
   takers: string[];
   declined: string[];
@@ -575,6 +585,7 @@ export class Table {
     p.sittingOut = false;
     this.buyEvents.push({ playerId: p.id, kind: 'rebuy' });
     this.addLog('system', `${p.name} gjør rebuy for ${fc(amt)} chips.`);
+    this.resolveRebuySideBets(p);
     this.maybeStartHand();
     this.touch();
   }
@@ -818,6 +829,7 @@ export class Table {
       winners: null, finished: false, runout: false,
     };
     this.hand = h;
+    for (const p of seated) delete p.bustedBy;
     this.addLog('hand', `Hånd nr. ${h.number} · ${fc(blinds.sb)}/${fc(blinds.bb)}${blinds.ante ? ` · ante ${fc(blinds.ante)}` : ''} · dealer ${this.name(players.find((x) => x.seat === dealerSeat)!.id)}`);
 
     // antes go straight to the pot
@@ -853,6 +865,7 @@ export class Table {
 
     const bbIdx = players.findIndex((x) => x.seat === bbSeat);
     h.toAct = this.nextNeeding(bbIdx);
+    this.onHandStartSideBets(h.number);
     this.lockAllInSideBets();
     if (h.toAct == null) this.advance();
     else this.startTurn();
@@ -1146,7 +1159,10 @@ export class Table {
     const h = this.hand!;
     h.board.push(...drawCommunityCards(h.deck, h.board.length));
     h.street = h.board.length === 3 ? 'flop' : h.board.length === 4 ? 'turn' : 'river';
-    if (h.street === 'flop') for (const x of h.players) if (!x.folded) x.sawFlop = true;
+    if (h.street === 'flop') {
+      for (const x of h.players) if (!x.folded) x.sawFlop = true;
+      this.resolveFlopSideBets(h.board, h.number);
+    }
     this.addLog('hand', `${h.street[0].toUpperCase()}${h.street.slice(1)}: ${h.board.join(' ')}`);
   }
 
@@ -1268,11 +1284,13 @@ export class Table {
         const pot = [...h.potWinners ?? []].reverse().find((x) => x.eligible.includes(hp.id));
         const knockers = (pot?.winners ?? h.winners?.map((w) => w.playerId) ?? []).filter((id) => id !== hp.id);
         for (const id of knockers) { const k = this.player(id); if (k) (k.knockouts ??= []).push(hp.id); }
+        p.bustedBy = knockers;
         const offer = this.rebuyOffer(p);
         this.addLog('system', offer?.allowed ? `${p.name} er tom for chips og kan gjøre rebuy.` : `${p.name} er tom for chips.`);
       }
     }
     if (this.isTournament()) this.checkEliminations(h);
+    this.resolveHandLimitSideBets(h.number);
     this.scheduleNextHand(delay);
   }
 
@@ -1369,17 +1387,46 @@ export class Table {
     return this.rules.payout.currency || 'kr';
   }
 
+  private isRebuyWindowOpen(): boolean {
+    const r = this.rules.rebuy;
+    if (!r.enabled) return false;
+    const levelNo = this.clock.levelIndex + 1;
+    if (r.untilLevel > 0 && this.isTournament() && levelNo > r.untilLevel) return false;
+    if (r.untilMinutes > 0 && this.status !== 'waiting' && this.played() > r.untilMinutes * 60000) return false;
+    return true;
+  }
+
+  /** Chips in the pot that the player can still win back. */
+  private committed(playerId: string): number {
+    const hp = this.handPlayer(playerId);
+    return hp && !hp.folded && !this.hand!.finished ? hp.contrib : 0;
+  }
+
+  private sideBetOddsContext() {
+    const alive = (this.isTournament()
+      ? this.entrants().filter((p) => p.place == null)
+      : this.players.filter((p) => p.status === 'seated' && p.stack > 0)
+    ).map((p) => ({ id: p.id, stack: p.stack + this.committed(p.id) }));
+    return { alive, bb: this.levelAt(this.clock.levelIndex).bb };
+  }
+
   private sideBetView(b: SideBet): SideBetView {
+    const takerAmount = takerStakeOf(b);
     return {
       id: b.id,
       kind: b.kind,
       creatorId: b.creatorId,
       creatorName: this.name(b.creatorId),
       targetId: b.targetId,
-      targetName: this.name(b.targetId),
+      targetName: b.targetId ? this.name(b.targetId) : '',
       otherId: b.otherId,
       otherName: b.otherId ? this.name(b.otherId) : null,
+      handsLimit: b.handsLimit ?? null,
+      startHand: b.startHand ?? null,
+      flopProp: b.flopProp ?? null,
       amount: b.amount,
+      takerAmount,
+      odds: b.odds ?? Math.round(((b.amount + takerAmount) / b.amount) * 10) / 10,
       maxTakers: b.maxTakers,
       takers: b.takers.map((id) => ({ playerId: id, name: this.name(id) })),
       declinedIds: [...b.declined],
@@ -1393,11 +1440,12 @@ export class Table {
   }
 
   private isAllInLive(bet: Pick<SideBet, 'kind' | 'targetId' | 'otherId'>): boolean {
+    if (bet.kind === 'flop_prop') return false;
     const h = this.hand;
     if (!h || h.finished) return false;
     const liveAllIn = h.players.filter((x) => !x.folded && x.allIn);
     if (!liveAllIn.length) return false;
-    if (bet.kind === 'next_out') return true;
+    if (bet.kind === 'next_out' || bet.kind === 'hands_to_out' || bet.kind === 'bounty' || bet.kind === 'next_rebuy') return true;
     if (bet.kind === 'winner') return liveAllIn.some((x) => x.id === bet.targetId);
     return liveAllIn.some((x) => x.id === bet.targetId || x.id === bet.otherId);
   }
@@ -1415,6 +1463,19 @@ export class Table {
       changed = true;
     }
     return changed;
+  }
+
+  /** Lock taken flop props when a new hand is dealt; push untaken ones forward so no one sees hole cards first. */
+  private onHandStartSideBets(handNumber: number) {
+    for (const b of this.sideBets) {
+      if (b.kind !== 'flop_prop' || b.status !== 'open') continue;
+      if (b.takers.length > 0) {
+        b.status = 'locked';
+        b.startHand = Math.min(b.startHand ?? handNumber, handNumber);
+      } else {
+        b.startHand = handNumber + 1;
+      }
+    }
   }
 
   /** Offers shrink on your turn, so keep them open long enough to answer once you have acted (at most a minute extra). */
@@ -1435,7 +1496,15 @@ export class Table {
 
   private expireSideBets(now = Date.now()): boolean {
     let changed = false;
+    const rebuyOpen = this.isRebuyWindowOpen();
     for (const b of this.sideBets) {
+      if (b.kind === 'next_rebuy' && (b.status === 'open' || b.status === 'locked') && !rebuyOpen) {
+        b.status = 'void';
+        b.creatorWon = null;
+        b.reason = 'Rebuy-perioden er over';
+        changed = true;
+        continue;
+      }
       if (b.status !== 'open' || now < b.expiresAt) continue;
       if (b.takers.length > 0) {
         b.status = 'locked';
@@ -1449,11 +1518,20 @@ export class Table {
   }
 
   createSideBet(playerId: string, input: {
-    kind: string; targetId: string; otherId?: string | null; amount: number; maxTakers?: number; windowSeconds?: number;
+    kind: string; targetId?: string; otherId?: string | null; amount: number;
+    maxTakers?: number; windowSeconds?: number; autoOdds?: boolean;
+    handsLimit?: number | null; flopProp?: string | null;
   }): SideBetView {
-    if (!this.isTournament()) throw new GameError('Sidebets er bare tilgjengelig i turneringer.');
+    const validKinds: SideBetKind[] = ['winner', 'next_out', 'last_longer', 'hands_to_out', 'next_rebuy', 'bounty', 'flop_prop'];
+    const kind = input.kind as SideBetKind;
+    if (!validKinds.includes(kind)) {
+      throw new GameError('Ugyldig type sidebet.');
+    }
+    if (TOURNAMENT_ONLY_KINDS.has(kind) && !this.isTournament()) {
+      throw new GameError('Denne typen sidebet er bare tilgjengelig i turneringer.');
+    }
     if (this.status !== 'running' && this.status !== 'paused') {
-      throw new GameError('Sidebets kan bare opprettes mens turneringen pågår.');
+      throw new GameError('Sidebets kan bare opprettes mens spillet pågår.');
     }
     const creator = this.player(playerId);
     if (!creator || (creator.status !== 'seated' && !creator.entered)) {
@@ -1463,50 +1541,89 @@ export class Table {
     if (openByCreator >= 5) throw new GameError('Du har allerede 5 åpne sidebets. Vent til noen lukkes først.');
     if (this.sideBets.length >= 100) throw new GameError('Det er nådd maks antall sidebets for dette bordet.');
 
-    const kind = input.kind as SideBetKind;
-    if (kind !== 'winner' && kind !== 'next_out' && kind !== 'last_longer') {
-      throw new GameError('Ugyldig type sidebet.');
-    }
-    const alive = this.entrants().filter((p) => p.place == null);
+    const alive = this.isTournament()
+      ? this.entrants().filter((p) => p.place == null)
+      : this.players.filter((p) => p.status === 'seated' && p.stack > 0);
     if (alive.length < 2) throw new GameError('Det må være minst to gjenværende spillere for å opprette sidebets.');
 
-    const target = alive.find((p) => p.id === input.targetId);
-    if (!target) throw new GameError('Velg en gjenværende spiller.');
+    let targetId = '';
+    let otherId: string | null = null;
+    let handsLimit: number | null = null;
+    let startHand: number | null = null;
+    let flopProp: FlopProp | null = null;
 
-    let other: Player | null = null;
-    if (kind === 'last_longer') {
-      other = alive.find((p) => p.id === input.otherId) ?? null;
-      if (!other || other.id === target.id) throw new GameError('Velg to ulike gjenværende spillere.');
-    }
+    if (kind === 'hands_to_out') {
+      const limit = Math.round(Number(input.handsLimit ?? 10));
+      if (!Number.isFinite(limit) || limit < 1 || limit > 50) {
+        throw new GameError('Velg antall hender mellom 1 og 50.');
+      }
+      handsLimit = limit;
+      startHand = this.hand && !this.hand.finished ? this.handNumber - 1 : this.handNumber;
+    } else if (kind === 'flop_prop') {
+      const fp = input.flopProp as FlopProp;
+      if (fp !== 'pair' && fp !== 'ace' && fp !== 'monochrome' && fp !== 'red') {
+        throw new GameError('Velg en gyldig flopp-hendelse.');
+      }
+      flopProp = fp;
+      startHand = this.handNumber + 1;
+    } else {
+      if (kind === 'next_rebuy' && !this.isRebuyWindowOpen()) {
+        throw new GameError('Rebuy-perioden er ikke åpen.');
+      }
+      const target = alive.find((p) => p.id === input.targetId);
+      if (!target) throw new GameError('Velg en gjenværende spiller.');
+      targetId = target.id;
 
-    if (kind === 'next_out' && target.id === playerId) {
-      throw new GameError('Du kan ikke vedde på at du selv ryker ut neste.');
-    }
-    if (kind === 'last_longer' && other?.id === playerId) {
-      throw new GameError('Du kan ikke vedde på at du selv ryker ut før motstanderen.');
+      if (kind === 'last_longer') {
+        const other = alive.find((p) => p.id === input.otherId) ?? null;
+        if (!other || other.id === target.id) throw new GameError('Velg to ulike gjenværende spillere.');
+        otherId = other.id;
+      }
+      if (kind === 'next_out' && target.id === playerId) {
+        throw new GameError('Du kan ikke vedde på at du selv ryker ut neste.');
+      }
+      if (kind === 'next_rebuy' && target.id === playerId) {
+        throw new GameError('Du kan ikke vedde på at du selv tar neste rebuy.');
+      }
+      if (kind === 'last_longer' && otherId === playerId) {
+        throw new GameError('Du kan ikke vedde på at du selv ryker ut før motstanderen.');
+      }
     }
 
     const amount = Math.round(Number(input.amount));
-    if (!Number.isFinite(amount) || amount < 1 || amount > 100000) {
-      throw new GameError(`Oppgi et beløp mellom 1 og 100 000 ${this.sideBetCurrency()}.`);
+    if (!Number.isFinite(amount) || amount < SIDEBET_MIN_AMOUNT || amount > SIDEBET_MAX_AMOUNT) {
+      throw new GameError(`Oppgi et beløp mellom ${SIDEBET_MIN_AMOUNT} og ${fc(SIDEBET_MAX_AMOUNT)} ${this.sideBetCurrency()}.`);
     }
 
     const maxPossibleTakers = Math.max(1, this.players.filter((p) => (p.status === 'seated' || p.entered) && p.id !== playerId).length);
     const maxTakers = Math.min(maxPossibleTakers, Math.max(1, Math.round(Number(input.maxTakers ?? 1))));
     const windowSec = Math.min(600, Math.max(15, Math.round(Number(input.windowSeconds ?? 60))));
 
-    if (this.isAllInLive({ kind, targetId: target.id, otherId: other?.id ?? null })) {
+    if (this.isAllInLive({ kind, targetId, otherId })) {
       throw new GameError('Vent til all-in-hånden er ferdig før du legger ut dette veddemålet.');
     }
+
+    const autoOdds = input.autoOdds !== false;
+    const { takerAmount, odds } = computeSideBetTerms(
+      amount,
+      autoOdds,
+      { kind, targetId, otherId, handsLimit, flopProp },
+      this.sideBetOddsContext(),
+    );
 
     const now = Date.now();
     const bet: SideBet = {
       id: randomUUID(),
       kind,
       creatorId: playerId,
-      targetId: target.id,
-      otherId: other?.id ?? null,
+      targetId,
+      otherId,
+      handsLimit,
+      startHand,
+      flopProp,
       amount,
+      takerAmount,
+      odds,
       maxTakers,
       takers: [],
       declined: [],
@@ -1519,7 +1636,12 @@ export class Table {
     };
     this.sideBets.push(bet);
     const view = this.sideBetView(bet);
-    this.addLog('system', `${creator.name} foreslår sidebet: ${describeSideBet(view)} · ${fc(amount)} ${this.sideBetCurrency()}${maxTakers > 1 ? ` (maks ${maxTakers} stk)` : ''}.`);
+    const cur = this.sideBetCurrency();
+    const oddsTag = formatOdds(view);
+    const stakeText = takerAmount !== amount
+      ? `${fc(amount)} mot ${fc(takerAmount)} ${cur} (${oddsTag})`
+      : `${fc(amount)} ${cur}`;
+    this.addLog('system', `${creator.name} foreslår sidebet: ${describeSideBet(view)} · ${stakeText}${maxTakers > 1 ? ` (maks ${maxTakers} stk)` : ''}.`);
     this.touch();
     return view;
   }
@@ -1551,12 +1673,18 @@ export class Table {
     if (bet.kind === 'last_longer' && bet.targetId === playerId) {
       throw new GameError('Du kan ikke vedde på at du selv ryker ut før motstanderen.');
     }
+    if (bet.kind === 'bounty' && bet.targetId === playerId) {
+      throw new GameError('Du kan ikke vedde mot at du selv slår ut neste spiller.');
+    }
+    if (bet.kind === 'next_rebuy' && taker.stack === 0 && this.rebuyOffer(taker)?.allowed) {
+      throw new GameError('Du kan ikke vedde på neste rebuy når du selv kan ta den nå.');
+    }
 
     bet.takers.push(playerId);
     bet.declined = bet.declined.filter((id) => id !== playerId);
     if (bet.takers.length >= bet.maxTakers) bet.status = 'locked';
     const view = this.sideBetView(bet);
-    this.addLog('system', `${taker.name} vedder ${fc(bet.amount)} ${this.sideBetCurrency()} imot ${view.creatorName} (${describeSideBet(view)}).`);
+    this.addLog('system', `${taker.name} vedder ${fc(takerStakeOf(bet))} ${this.sideBetCurrency()} imot ${view.creatorName} (${describeSideBet(view)}).`);
     this.touch();
   }
 
@@ -1586,21 +1714,67 @@ export class Table {
     this.touch();
   }
 
-  private resolveSideBets(newlyOut: Player[], contribOf?: (id: string) => number, champion?: Player) {
+  private settleSideBet(b: SideBet, creatorWon: boolean, reason: string) {
+    if (b.takers.length === 0) {
+      b.status = 'void';
+      b.creatorWon = null;
+      b.reason = 'Ingen tok imot';
+      return;
+    }
+    b.status = 'settled';
+    b.creatorWon = creatorWon;
+    b.reason = reason;
     const cur = this.sideBetCurrency();
-    const settle = (b: SideBet, creatorWon: boolean, reason: string) => {
-      if (b.takers.length === 0) {
-        b.status = 'void';
-        b.reason = 'Ingen tok imot';
-        return;
+    const total = (creatorWon ? takerStakeOf(b) : b.amount) * b.takers.length;
+    const view = this.sideBetView(b);
+    this.addLog('system', `Sidebet avgjort: ${describeSideBet(view)} (${reason}) · ${view.creatorName} ${creatorWon ? 'vinner' : 'taper'} ${fc(total)} ${cur}.`);
+  }
+
+  private resolveRebuySideBets(buyer: Player) {
+    for (const b of this.sideBets) {
+      if (b.kind !== 'next_rebuy' || (b.status !== 'open' && b.status !== 'locked')) continue;
+      this.settleSideBet(b, b.targetId === buyer.id, `${buyer.name} tok neste rebuy`);
+    }
+  }
+
+  private resolveFlopSideBets(board: Card[], handNumber: number) {
+    if (board.length < 3) return;
+    const flop = board.slice(0, 3);
+    const ranks = flop.map((c) => c[0]);
+    const suits = flop.map((c) => c[1]);
+    const redCount = suits.filter((s) => s === 'h' || s === 'd').length;
+    const reason = `Flopp: ${flop.join(' ')}`;
+
+    for (const b of this.sideBets) {
+      if (b.kind !== 'flop_prop' || b.status !== 'locked') continue;
+      if ((b.startHand ?? 0) > handNumber) continue;
+      let hit = false;
+      switch (b.flopProp) {
+        case 'pair': hit = new Set(ranks).size < 3; break;
+        case 'ace': hit = ranks.includes('A'); break;
+        case 'monochrome': hit = new Set(suits).size === 1; break;
+        case 'red': hit = redCount >= 2; break;
       }
-      b.status = 'settled';
-      b.creatorWon = creatorWon;
-      b.reason = reason;
-      const total = b.amount * b.takers.length;
-      const view = this.sideBetView(b);
-      this.addLog('system', `Sidebet avgjort: ${describeSideBet(view)} (${reason}) · ${view.creatorName} ${creatorWon ? 'vinner' : 'taper'} ${fc(total)} ${cur}.`);
-    };
+      this.settleSideBet(b, hit, reason);
+    }
+  }
+
+  private resolveHandLimitSideBets(handNumber: number) {
+    for (const b of this.sideBets) {
+      if (b.kind !== 'hands_to_out' || (b.status !== 'open' && b.status !== 'locked')) continue;
+      const limit = b.handsLimit ?? 10;
+      const deadline = (b.startHand ?? 0) + limit;
+      if (handNumber >= deadline) {
+        this.settleSideBet(b, false, `Ingen røk ut innen ${limit} hender`);
+      }
+    }
+  }
+
+  private resolveSideBets(
+    newlyOut: Player[],
+    contribOf?: (id: string) => number,
+    champion?: Player,
+  ) {
     const voidBet = (b: SideBet, reason: string) => {
       b.status = 'void';
       b.creatorWon = null;
@@ -1619,7 +1793,26 @@ export class Table {
         if (firstOutTiedIds.length > 1 && firstOutTiedIds.includes(b.targetId)) {
           voidBet(b, 'Uavgjort (samme hånd og stack)');
         } else {
-          settle(b, b.targetId === firstOut.id, `${firstOut.name} røk ut først`);
+          this.settleSideBet(b, b.targetId === firstOut.id, `${firstOut.name} røk ut først`);
+        }
+        continue;
+      }
+
+      if (b.kind === 'hands_to_out' && firstOut) {
+        const limit = b.handsLimit ?? 10;
+        const deadline = (b.startHand ?? 0) + limit;
+        if (this.handNumber <= deadline) {
+          this.settleSideBet(b, true, `${firstOut.name} røk ut (hånd #${this.handNumber})`);
+        }
+        continue;
+      }
+
+      if (b.kind === 'bounty' && firstOut) {
+        const knockers = firstOut.bustedBy ?? [];
+        if (knockers.length > 0) {
+          const hit = knockers.includes(b.targetId);
+          const who = knockers.map((id) => this.name(id)).join(' og ');
+          this.settleSideBet(b, hit, `${hit ? this.name(b.targetId) : who} slo ut ${firstOut.name}`);
         }
         continue;
       }
@@ -1633,9 +1826,9 @@ export class Table {
         if (aOutNow && oOutNow && contribOf && contribOf(a.id) === contribOf(o.id)) {
           voidBet(b, 'Uavgjort (samme hånd og stack)');
         } else if (a.place != null && (o.place == null || a.place > o.place)) {
-          settle(b, false, `${o.name} holdt lenger enn ${a.name}`);
+          this.settleSideBet(b, false, `${o.name} holdt lenger enn ${a.name}`);
         } else if (o.place != null && (a.place == null || o.place > a.place)) {
-          settle(b, true, `${a.name} holdt lenger enn ${o.name}`);
+          this.settleSideBet(b, true, `${a.name} holdt lenger enn ${o.name}`);
         }
         continue;
       }
@@ -1643,9 +1836,9 @@ export class Table {
       if (b.kind === 'winner') {
         const target = this.player(b.targetId);
         if (champion) {
-          settle(b, champion.id === b.targetId, `${champion.name} vant turneringen`);
+          this.settleSideBet(b, champion.id === b.targetId, `${champion.name} vant turneringen`);
         } else if (target && target.place != null && target.place > 1) {
-          settle(b, false, `${target.name} røk ut (${target.place}. plass)`);
+          this.settleSideBet(b, false, `${target.name} røk ut (${target.place}. plass)`);
         }
       }
     }
@@ -1750,7 +1943,7 @@ export class Table {
           timeBankMs: h && h.usingBank && h.bankStartedAt != null && h.toAct != null && h.players[h.toAct].id === p.id
             ? Math.max(0, p.timeBankMs - (Date.now() - h.bankStartedAt)) : p.timeBankMs,
           place: p.place, handsWon: p.stats?.handsWon ?? 0,
-          inHand: !!hp, hasCards: !!hp && !hp.folded, bet: hp?.bet ?? 0, folded: hp?.folded ?? false,
+          inHand: !!hp, hasCards: !!hp && !hp.folded, bet: hp?.bet ?? 0, committed: this.committed(p.id), folded: hp?.folded ?? false,
           allIn: hp?.allIn ?? false, lastAction: hp?.lastAction ?? null,
           shownCards: hp && hp.shown ? hp.hole : null,
           equity: h?.equity?.[p.id] ?? null,
