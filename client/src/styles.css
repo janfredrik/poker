@@ -279,6 +279,7 @@ input, textarea { caret-color: var(--lamp-line); }
   outline: none; border-color: var(--lamp-line); background: rgb(var(--sink-rgb) / 0.5);
 }
 .field input[readonly] { color: var(--muted); }
+.field input.masked { -webkit-text-security: disc; }
 .field select { appearance: none; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 17px) 18px, calc(100% - 12px) 18px; background-size: 5px 5px; background-repeat: no-repeat; }
 .field select option, .field select optgroup { background: var(--walnut-850); color: var(--bone); }
 .field__control { position: relative; display: block; }

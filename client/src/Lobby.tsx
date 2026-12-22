@@ -101,7 +101,8 @@ export function Lobby({ navigate }: { navigate: (path: string) => void }) {
         {needsCode && (
           <label className="field field--wide">
             <span className="field__label">Kode for å åpne bord</span>
-            <input type="password" value={code} onChange={(e) => setCode(e.target.value)} maxLength={100} autoComplete="off" />
+            {/* Not type="password": password managers would offer to fill and save it. */}
+            <input className="masked" value={code} onChange={(e) => setCode(e.target.value)} maxLength={100} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-1p-ignore data-bwignore data-lpignore="true" />
           </label>
         )}
 
