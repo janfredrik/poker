@@ -296,7 +296,7 @@ A face frame over a nameplate. The frame holds live video (mirrored for yourself
 A circular radial pool of warm light (min(64vmin, 680px)), with a soft extended falloff, screen-blended over the room, positioned 18% of the way from the acting seat toward centre. It slides over 900ms on the house ease-out and fades to 55% between turns. A quieter, stationary light pool anchors the table beneath it.
 
 ### Blind Clock (signature)
-Current level and blinds (title size) beside an exact-length 5px bar that drains in bone-2, with remaining time and next level beneath. Breaks turn the bar chip-green, pauses turn it faint. The blind clock is not amber: it is not something you act on.
+Current level and blinds (title size) beside an exact-length 5px bar that drains in bone-2, with remaining time and next level beneath. Breaks turn the bar chip-green, pauses turn it faint. The blind clock is not amber: it is not something you act on. With five minutes left before the next level or the end of the rebuys (one minute for levels and breaks of five minutes or less), that countdown grows to 16px bone, pulses twice and a single bell rings. Below 560px the clock moves to its own line under the buttons while the warning is on.
 
 ### Chip Stack (signature)
 Top-down clay discs in up to 3–5 short columns by denomination (largest first), overlapping by 84% of their width, with the amount in a dark rounded tag beside them. A *spread* variant (the buy-in slip) hands a starting stack out the way a host would: only denominations at most a quarter of the amount, half the remainder into each, up to 4 columns of 9, so 5,000 reads as black, green, red and bone rather than one blue chip.

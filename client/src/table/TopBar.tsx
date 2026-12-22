@@ -1,7 +1,9 @@
+import { useEffect, useRef } from 'react';
 import { Camera, CameraOff, Eye, Link2, Mic, MicOff, Pause, Play, PanelRight, Smartphone } from 'lucide-react';
 import type { TableView } from '../../../shared/types';
 import { formatChips, formatClock } from '../../../shared/presets';
 import { useNow } from '../lib/media';
+import { clockSound } from '../lib/sound';
 import { ThemePicker } from '../ui/ThemePicker';
 
 interface Props {
@@ -27,6 +29,8 @@ interface Props {
 
 const blinds = (l: { sb: number; bb: number; ante: number }) => `${formatChips(l.sb)} / ${formatChips(l.bb)}${l.ante ? ` · ante ${formatChips(l.ante)}` : ''}`;
 
+const WARN_MS = 5 * 60000;
+
 export function TopBar(p: Props) {
   const { view } = p;
   const c = view.clock;
@@ -35,6 +39,20 @@ export function TopBar(p: Props) {
   const remaining = c.running ? Math.max(0, c.remainingMs - (now - c.at)) : c.remainingMs;
   const rebuyLeft = c.rebuyEndsInMs == null ? 0 : view.status === 'running' ? Math.max(0, c.rebuyEndsInMs - (now - c.at)) : c.rebuyEndsInMs;
   const frac = c.levelMs ? remaining / c.levelMs : 0;
+  // five minutes is all of a short level or break, so those get one minute
+  const warnMs = c.levelMs > WARN_MS ? WARN_MS : 60000;
+  const inGame = view.status === 'running' || view.status === 'paused';
+  const blindsSoon = inGame && c.levelMs > warnMs && remaining <= warnMs;
+  const rebuySoon = rebuyLeft > 0 && rebuyLeft <= WARN_MS;
+  const was = useRef({ blindsSoon, rebuySoon, rangAt: 0 });
+  useEffect(() => {
+    const w = was.current;
+    const crossed = (blindsSoon && !w.blindsSoon) || (rebuySoon && !w.rebuySoon);
+    // one ring when both limits coincide, and none extra when a server update nudges the clock back across the limit
+    if (crossed && Date.now() - w.rangAt > 10000) { clockSound(); w.rangAt = Date.now(); }
+    w.blindsSoon = blindsSoon;
+    w.rebuySoon = rebuySoon;
+  }, [blindsSoon, rebuySoon]);
   const isHost = view.you.isHost;
   const pendingCount = view.players.filter((x) => x.status === 'pending').length;
 
@@ -51,7 +69,7 @@ export function TopBar(p: Props) {
           <span className="clock__blinds">{blinds(c.level)}</span>
         </div>
         {timed && !c.final && (
-          <div className="clock__time">
+          <div className={`clock__time ${blindsSoon ? 'is-soon' : ''}`}>
             <span className="clock__bar" aria-hidden="true"><span style={{ transform: `scaleX(${frac})` }} /></span>
             <span className="clock__meta">
               <span className="clock__remaining">{view.status === 'waiting' ? formatClock(c.levelMs) : formatClock(remaining)}</span>
@@ -62,7 +80,7 @@ export function TopBar(p: Props) {
         {view.status === 'paused' && <span className="clock__flag">På pause</span>}
         {view.status === 'finished' && <span className="clock__flag">Spillet er over</span>}
         {c.rebuyEndsInMs != null && (
-          <span className={`clock__rebuy ${rebuyLeft === 0 ? 'is-closed' : ''}`}>
+          <span className={`clock__rebuy ${rebuyLeft === 0 ? 'is-closed' : rebuySoon ? 'is-soon' : ''}`}>
             {rebuyLeft === 0 ? 'Rebuy-perioden er over' : <>Rebuys <b>{formatClock(rebuyLeft)}</b></>}
           </span>
         )}

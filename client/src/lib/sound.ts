@@ -31,6 +31,13 @@ export function yourTurnSound() {
   tone(880, 0.12, 0.25);
 }
 
+/** One bell strike: the blinds go up or the rebuys close soon. */
+export function clockSound() {
+  unlockAudio();
+  tone(1175, 0, 1.1, 0.05);
+  tone(2350, 0, 0.5, 0.015);
+}
+
 /** A short click, like a chip landing. */
 export function chipSound() {
   unlockAudio();

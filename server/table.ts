@@ -1685,6 +1685,25 @@ export class Table {
 
   /* ---------------- views ---------------- */
 
+  /** Time left to rebuy. A limit set as a level only gets a countdown once that level is being played. */
+  private rebuyEndsInMs(phaseRemainingMs: number): number | null {
+    const r = this.rules.rebuy;
+    if (!r.enabled || this.status === 'waiting' || this.status === 'finished') return null;
+    const ends: number[] = [];
+    if (r.untilMinutes > 0) ends.push(Math.max(0, r.untilMinutes * 60000 - this.played()));
+    const levelNo = this.clock.levelIndex + 1;
+    if (r.untilLevel > 0 && this.isTournament()) {
+      if (levelNo > r.untilLevel) ends.push(0);
+      else if (levelNo === r.untilLevel && !this.isFinalLevel()) {
+        // a break after the level belongs to it, so rebuys stay open through the break
+        const every = this.rules.breakEveryLevels;
+        const breakAhead = !this.clock.onBreak && every > 0 && levelNo % every === 0;
+        ends.push(phaseRemainingMs + (breakAhead ? this.rules.breakMinutes * 60000 : 0));
+      }
+    }
+    return ends.length ? Math.min(...ends) : null;
+  }
+
   private clockView(): ClockView {
     const idx = this.clock.levelIndex;
     const timed = this.rules.levelMinutes > 0;
@@ -1700,8 +1719,7 @@ export class Table {
       levelMs,
       remainingMs,
       onBreak: this.clock.onBreak,
-      rebuyEndsInMs: this.rules.rebuy.enabled && this.rules.rebuy.untilMinutes > 0 && this.status !== 'waiting' && this.status !== 'finished'
-        ? Math.max(0, this.rules.rebuy.untilMinutes * 60000 - this.played()) : null,
+      rebuyEndsInMs: this.rebuyEndsInMs(remainingMs),
       at: Date.now(),
     };
   }

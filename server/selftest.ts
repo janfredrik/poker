@@ -785,6 +785,27 @@ for (const boardSize of [0, 3, 4, 5]) {
   t.dispose();
 }
 
+// Rebuy countdown when the limit is a level: starts on that level, includes the break after it, and ends at 0.
+{
+  const base = BUILT_IN_RULESETS.find((r) => r.rebuy.untilLevel > 0)!;
+  const rules = { ...structuredClone(base), levelMinutes: 15, breakEveryLevels: 2, breakMinutes: 5 };
+  rules.rebuy.untilLevel = 2;
+  rules.rebuy.untilMinutes = 0;
+  const t = new Table({ name: 'Rebuy', maxSeats: 9, requireApproval: false, rules });
+  const left = () => t.view(null).clock.rebuyEndsInMs;
+  assert(left() === null, 'rebuy clock: none before the start');
+  t.status = 'running';
+  assert(left() === null, 'rebuy clock: none on an earlier level');
+  t.clock.levelIndex = 1;
+  assert(left() === 20 * 60000, `rebuy clock: last level plus its break: ${left()}`);
+  t.clock.onBreak = true;
+  assert(left() === 5 * 60000, `rebuy clock: the break itself: ${left()}`);
+  t.clock.onBreak = false;
+  t.clock.levelIndex = 2;
+  assert(left() === 0, 'rebuy clock: over after the level');
+  t.dispose();
+}
+
 let totalHands = 0;
 for (let i = 0; i < 400; i++) {
   const r = await run(i + 1, 2 + (i % 8), i % BUILT_IN_RULESETS.length);

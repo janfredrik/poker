@@ -338,7 +338,7 @@ input, textarea { caret-color: var(--lamp-line); }
 .clock__time { display: grid; gap: 5px; width: clamp(150px, 15vw, 220px); }
 .clock__bar { display: block; height: 5px; border-radius: 4px; background: rgb(var(--fg-rgb) / 0.1); overflow: hidden; }
 .clock__bar span { display: block; height: 100%; background: var(--bone-2); transform-origin: left; transition: transform 500ms linear; }
-.clock__meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.clock__meta { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; }
 .clock__remaining { font-weight: 700; }
 .clock__next { color: var(--muted); white-space: nowrap; }
 .clock.is-break .clock__bar span { background: var(--chip-green); }
@@ -346,6 +346,9 @@ input, textarea { caret-color: var(--lamp-line); }
 .clock__rebuy { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .clock__rebuy b { color: var(--bone); font-weight: 700; }
 .clock__rebuy.is-closed { color: var(--faint); }
+.clock__time.is-soon .clock__remaining, .clock__rebuy.is-soon b { display: inline-block; font-size: 16px; line-height: 1; font-weight: 800; color: var(--bone); transform-origin: left center; animation: clock-soon 900ms var(--ease-out) 2; }
+.clock__time.is-soon .clock__next, .clock__rebuy.is-soon { color: var(--bone); font-weight: 600; }
+@keyframes clock-soon { 25% { transform: scale(1.4); } }
 .clock__flag { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: rgb(var(--fg-rgb) / 0.1); color: var(--bone-2); }
 
 /* ---------------------------------------------------------------- the room */
@@ -1123,6 +1126,11 @@ body:has(.lobby) { overflow: auto; }
   .clock { justify-content: flex-start; }
   .clock__now { justify-items: start; }
   .clock__time { width: clamp(64px, 18vw, 120px); }
+  /* the warning must not end up behind the buttons: the clock gets its own line while it is on */
+  .topbar:has(.is-soon) .clock { order: 1; grid-column: 1 / -1; }
+  .topbar:has(.is-soon) .clock__now { display: flex; align-items: baseline; gap: 6px; }
+  .topbar:has(.is-soon) .clock__time { flex: 1; }
+  .topbar:has(.is-soon) .topbar__tools { grid-column: 1 / -1; }
   .topbar__tools { gap: 4px; }
   .topbar__sep { display: none; }
   .iconbtn { width: 36px; height: 36px; }

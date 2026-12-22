@@ -176,7 +176,7 @@ export interface ClockView {
   levelMs: number;
   remainingMs: number;
   onBreak: boolean;
-  /** Play time left in the rebuy period, null when there is no timed period or the game has not started. */
+  /** Play time left in the rebuy period, null when no end is in sight (no limit, a later level) or the game is not on. */
   rebuyEndsInMs: number | null;
   /** Server time when this snapshot was taken, for client-side interpolation. */
   at: number;
