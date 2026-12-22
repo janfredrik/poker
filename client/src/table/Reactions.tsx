@@ -54,7 +54,8 @@ export function ReactionPicker() {
 
   return (
     <div className="reactions" ref={root} onBlur={(e) => {
-      if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      // no relatedTarget: a press on the list's scrollbar, or outside, which useDismiss handles
+      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
     }}>
       <button ref={trigger} className="chipbtn reactions__trigger" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Smile size={16} aria-hidden="true" /> Reager

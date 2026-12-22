@@ -703,6 +703,8 @@ input, textarea { caret-color: var(--lamp-line); }
 .reactions__choices {
   position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 1;
   display: grid; grid-template-columns: repeat(6, 44px); padding: 4px;
+  /* the half row shows there is more to scroll to */
+  max-height: min(250px, 50dvh); overflow-y: scroll; overscroll-behavior: contain;
   background: var(--walnut-850); border: 1px solid var(--line-2); border-radius: 12px;
   box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.65);
 }
