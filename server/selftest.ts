@@ -847,6 +847,22 @@ for (const boardSize of [0, 3, 4, 5]) {
   throws(() => t.takeSideBet(bo.id, bBet.id), 'sidebet: bounty target cannot take bet against self');
   t.cancelSideBet(ada.id, bBet.id);
 
+  // hands_to_out: a bust counts at once even when the player can rebuy; only then is nobody eliminated yet
+  {
+    t.setLevel(ada.id, 0);
+    for (let i = 0; i < 200 && (!t.hand || t.hand.finished); i++) await sleep(2);
+    const b = t.createSideBet(ada.id, { kind: 'hands_to_out', amount: 50, handsLimit: 5 });
+    t.takeSideBet(cid.id, b.id);
+    const stack = bo.stack;
+    t.act(t.players.find((p) => t.legal(p.id))!.id, 'fold');
+    const hp = t.hand!.players.find((x) => x.id === bo.id)!;
+    hp.folded = true; bo.stack = 0;
+    while (t.hand && !t.hand.finished) t.act(t.players.find((p) => t.legal(p.id))!.id, 'fold');
+    const s = t.sideBets.find((x) => x.id === b.id)!;
+    assert(bo.place == null && s.status === 'settled' && s.creatorWon === true, 'sidebet: hands_to_out wins on a bust that can still rebuy');
+    bo.stack = stack;
+  }
+
   // bounty: a bust during the rebuy period settles, to the right player, once the rebuys close
   {
     t.setLevel(ada.id, 0);
@@ -902,6 +918,9 @@ for (const boardSize of [0, 3, 4, 5]) {
   throws(() => ct.createSideBet(c1.id, { kind: 'winner', targetId: c1.id, amount: 50 }), 'sidebet: tourney-only kind blocked in cash game');
   const fBet = ct.createSideBet(c1.id, { kind: 'flop_prop', flopProp: 'red', amount: 100 });
   assert(fBet.takerAmount === 100 && fBet.odds === 2, 'sidebet: red flop prop is 2.0x (1:1)');
+  const mono = ct.createSideBet(c1.id, { kind: 'flop_prop', flopProp: 'monochrome', amount: 100 });
+  assert(mono.takerAmount === 1830 && mono.odds === 19.3, 'sidebet: flop bets pay the true odds, above the 10x cap');
+  ct.cancelSideBet(c1.id, mono.id);
   ct.takeSideBet(c2.id, fBet.id);
   // Reach flop on CURRENT hand -> should NOT settle fBet
   while (ct.hand && !ct.hand.finished && ct.hand.street === 'preflop') {

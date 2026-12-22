@@ -1365,6 +1365,8 @@ body:has(.lobby) { overflow: auto; }
 
 .sb-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; }
 .sb-list { display: grid; gap: 10px; }
+.sb-fold > summary { padding: 6px 0; font-size: 15px; font-weight: 750; cursor: pointer; }
+.sb-fold > .sb-list { padding-top: 8px; }
 .sb-item { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .sb-item--void { opacity: 0.65; }
 .sb-item.is-ignored :is(.sb-item__claim, .sb-item__amt) { color: var(--muted); }

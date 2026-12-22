@@ -2,7 +2,7 @@ import type { FlopProp, SideBetKind, SideBetView } from './types';
 
 export const SIDEBET_MIN_AMOUNT = 10;
 export const SIDEBET_MAX_AMOUNT = 1000;
-export const SIDEBET_MIN_PROB = 0.1;  // caps decimal odds at 10.0x
+export const SIDEBET_MIN_PROB = 0.1;  // caps decimal odds at 10.0x (not flop bets, whose probability is exact)
 export const SIDEBET_MAX_PROB = 0.85; // floors decimal odds at ~1.18x
 
 export const TOURNAMENT_ONLY_KINDS: ReadonlySet<SideBetKind> = new Set([
@@ -17,7 +17,7 @@ export const TOURNAMENT_ONLY_KINDS: ReadonlySet<SideBetKind> = new Set([
 export const FLOP_PROP_LABELS: Record<FlopProp, string> = {
   pair: 'Par på neste flopp',
   ace: 'Minst ett ess på neste flopp',
-  monochrome: 'Ensfarget neste flopp',
+  monochrome: 'Tre kort i samme sort på neste flopp',
   red: 'Flest røde kort på neste flopp',
 };
 
@@ -25,7 +25,7 @@ export const FLOP_PROP_LABELS: Record<FlopProp, string> = {
 export const FLOP_PROP_PROB: Record<FlopProp, number> = {
   pair: 1 - (52 * 48 * 44) / (52 * 51 * 50),        // ~17.65% (~5.7x)
   ace: 1 - (48 * 47 * 46) / (52 * 51 * 50),         // ~21.74% (~4.6x)
-  monochrome: (52 * 12 * 11) / (52 * 51 * 50),      // ~5.18% (capped at 10.0x)
+  monochrome: (52 * 12 * 11) / (52 * 51 * 50),      // ~5.18% (~19.3x)
   red: 0.5,                                         // 50.0% (2.0x)
 };
 
@@ -108,7 +108,7 @@ export function computeSideBetTerms(
   ctx: SideBetOddsContext,
 ): { takerAmount: number; odds: number; probability: number } {
   const rawProb = estimateSideBetProbability(input, ctx);
-  const probability = Math.min(SIDEBET_MAX_PROB, Math.max(SIDEBET_MIN_PROB, rawProb));
+  const probability = input.kind === 'flop_prop' ? rawProb : Math.min(SIDEBET_MAX_PROB, Math.max(SIDEBET_MIN_PROB, rawProb));
   if (!autoOdds) {
     return { takerAmount: amount, odds: 2, probability };
   }
@@ -148,7 +148,7 @@ export function describeSideBet(bet: {
     case 'last_longer':
       return `${bet.targetName} holder lenger enn ${bet.otherName ?? 'motstanderen'}`;
     case 'hands_to_out':
-      return `Neste ut innen ${bet.handsLimit ?? 10} hender`;
+      return `Noen blir slått ut innen ${bet.handsLimit ?? 10} hender`;
     case 'next_rebuy':
       return `${bet.targetName} tar neste rebuy`;
     case 'bounty':

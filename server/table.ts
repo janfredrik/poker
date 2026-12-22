@@ -1285,6 +1285,7 @@ export class Table {
         const knockers = (pot?.winners ?? h.winners?.map((w) => w.playerId) ?? []).filter((id) => id !== hp.id);
         for (const id of knockers) { const k = this.player(id); if (k) (k.knockouts ??= []).push(hp.id); }
         p.bustedBy = knockers;
+        this.resolveBustSideBets(p, h.number);
         const offer = this.rebuyOffer(p);
         this.addLog('system', offer?.allowed ? `${p.name} er tom for chips og kan gjøre rebuy.` : `${p.name} er tom for chips.`);
       }
@@ -1759,13 +1760,21 @@ export class Table {
     }
   }
 
+  /** hands_to_out counts any bust, even one followed by a rebuy. */
+  private resolveBustSideBets(busted: Player, handNumber: number) {
+    for (const b of this.sideBets) {
+      if (b.kind !== 'hands_to_out' || (b.status !== 'open' && b.status !== 'locked')) continue;
+      this.settleSideBet(b, true, `${busted.name} ble slått ut i hånd nr. ${handNumber}`);
+    }
+  }
+
   private resolveHandLimitSideBets(handNumber: number) {
     for (const b of this.sideBets) {
       if (b.kind !== 'hands_to_out' || (b.status !== 'open' && b.status !== 'locked')) continue;
       const limit = b.handsLimit ?? 10;
       const deadline = (b.startHand ?? 0) + limit;
       if (handNumber >= deadline) {
-        this.settleSideBet(b, false, `Ingen røk ut innen ${limit} hender`);
+        this.settleSideBet(b, false, `Ingen ble slått ut innen ${limit} hender`);
       }
     }
   }
@@ -1794,15 +1803,6 @@ export class Table {
           voidBet(b, 'Uavgjort (samme hånd og stack)');
         } else {
           this.settleSideBet(b, b.targetId === firstOut.id, `${firstOut.name} røk ut først`);
-        }
-        continue;
-      }
-
-      if (b.kind === 'hands_to_out' && firstOut) {
-        const limit = b.handsLimit ?? 10;
-        const deadline = (b.startHand ?? 0) + limit;
-        if (this.handNumber <= deadline) {
-          this.settleSideBet(b, true, `${firstOut.name} røk ut (hånd #${this.handNumber})`);
         }
         continue;
       }

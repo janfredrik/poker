@@ -105,6 +105,18 @@ describe('SideBetsTab', () => {
     expect(screen.getByRole('button', { name: /Vedde imot · 300 kr/ })).toBeTruthy();
   });
 
+  it('folds taken and settled bets away below the open ones', () => {
+    const taken = { takers: [{ playerId: 'p3', name: 'Ola' }] };
+    render(<SideBetsTab run={vi.fn()} view={tourneyView({ sideBets: [
+      openBet({ id: 'a' }),
+      openBet({ id: 'b', status: 'locked', ...taken }),
+      openBet({ id: 'c', status: 'settled', creatorWon: true, ...taken }),
+    ] })} />);
+    const folds = ['Inngåtte · 1', 'Avgjorte · 1'].map((t) => screen.getByText(t).closest('details')!);
+    expect(folds.map((d) => [d.open, d.querySelectorAll('.sb-item').length])).toEqual([[false, 1], [false, 1]]);
+    expect(document.querySelectorAll('.sb-item')).toHaveLength(3);
+  });
+
   it('offers flop props in cash games', () => {
     const cashRules = structuredClone(BUILT_IN_RULESETS.find((r) => r.levelMinutes === 0)!);
     const run = vi.fn().mockResolvedValue(undefined);

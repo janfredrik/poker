@@ -194,10 +194,9 @@ export function SideBetsTab({ view, run }: Props) {
     }
   };
 
-  const activeBets = [...view.sideBets]
-    .filter((b) => b.status === 'open' || b.status === 'locked')
-    .reverse();
-  const pastBets = [...view.sideBets]
+  const openBets = view.sideBets.filter((b) => b.status === 'open').reverse();
+  const lockedBets = view.sideBets.filter((b) => b.status === 'locked').reverse();
+  const pastBets = view.sideBets
     .filter((b) => b.status === 'settled' || b.status === 'void')
     .reverse();
 
@@ -262,7 +261,7 @@ export function SideBetsTab({ view, run }: Props) {
 
           {kind === 'hands_to_out' && (
             <div className="field">
-              <span className="field__label">Neste eliminering innen</span>
+              <span className="field__label">Noen blir slått ut innen</span>
               <div className="seg" role="group" aria-label="Antall hender">
                 {HAND_LIMITS.map((n) => (
                   <button key={n} type="button" aria-pressed={handsLimit === n} onClick={() => setHandsLimit(n)}>
@@ -285,8 +284,12 @@ export function SideBetsTab({ view, run }: Props) {
             </div>
           )}
 
-          {(kind === 'next_out' || kind === 'hands_to_out' || kind === 'bounty') && rebuyOpen && (
+          {(kind === 'next_out' || kind === 'bounty') && rebuyOpen && (
             <p className="field__hint">Avgjøres ved første permanente utslagning (etter rebuy-perioden).</p>
+          )}
+
+          {kind === 'hands_to_out' && rebuyOpen && (
+            <p className="field__hint">Teller når noen går tom for chips, også om de tar rebuy.</p>
           )}
 
           <div className="field">
@@ -358,26 +361,28 @@ export function SideBetsTab({ view, run }: Props) {
 
       <section className="sb-list">
         <div className="sb-head">
-          <h3 className="drawer__h">Åpne og aktive</h3>
+          <h3 className="drawer__h">Åpne</h3>
           {canCreate && !creating && (
             <button type="button" className="btn btn--quiet btn--sm" onClick={() => setCreating(true)}>Ny utfordring</button>
           )}
         </div>
-        {activeBets.length === 0 ? (
-          <p className="drawer__note">Ingen aktive sidebets akkurat nå.</p>
-        ) : activeBets.map((b) => (
+        {openBets.length === 0 ? (
+          <p className="drawer__note">Ingen åpne sidebets akkurat nå.</p>
+        ) : openBets.map((b) => (
           <SideBetCard key={b.id} bet={b} meId={me?.id ?? null} isHost={view.you.isHost} cur={cur} now={now} run={run} />
         ))}
       </section>
 
-      {pastBets.length > 0 && (
-        <section className="sb-list">
-          <h3 className="drawer__h">Avgjorte</h3>
-          {pastBets.map((b) => (
-            <SideBetCard key={b.id} bet={b} meId={me?.id ?? null} isHost={view.you.isHost} cur={cur} now={now} run={run} />
-          ))}
-        </section>
-      )}
+      {([['Inngåtte', lockedBets], ['Avgjorte', pastBets]] as const).map(([title, bets]) => bets.length > 0 && (
+        <details key={title} className="sb-fold">
+          <summary>{title} · {bets.length}</summary>
+          <div className="sb-list">
+            {bets.map((b) => (
+              <SideBetCard key={b.id} bet={b} meId={me?.id ?? null} isHost={view.you.isHost} cur={cur} now={now} run={run} />
+            ))}
+          </div>
+        </details>
+      ))}
     </div>
   );
 }
