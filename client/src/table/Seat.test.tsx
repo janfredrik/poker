@@ -22,6 +22,15 @@ describe('Seat', () => {
     expect(props.onSit).toHaveBeenCalledWith(3);
   });
 
+  it('offers to switch camera only when there is another one', () => {
+    const onSwitchCam = vi.fn();
+    const { rerender, props } = renderSeat({ isYou: true, onSwitchCam });
+    fireEvent.click(screen.getByRole('button', { name: 'Bytt kamera' }));
+    expect(onSwitchCam).toHaveBeenCalledOnce();
+    rerender(<Seat {...props} onSwitchCam={undefined} />);
+    expect(screen.queryByRole('button', { name: 'Bytt kamera' })).toBeNull();
+  });
+
   it('an empty seat you may not take only shows its number', () => {
     renderSeat({ player: null });
     expect(screen.getByText('Sete 3')).toBeTruthy();

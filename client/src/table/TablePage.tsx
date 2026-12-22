@@ -616,6 +616,8 @@ export function TablePage({ tableId, navigate }: { tableId: string; navigate: (p
                 pending={p?.status === 'pending'}
                 onOpen={view.you.isHost ? () => { setDrawer(true); setTab('players'); } : undefined}
                 canThrow={canThrow}
+                onSwitchCam={isYou && media.camOn && media.cameras > 1 ? () => void mesh.switchCam() : undefined}
+                switchingCam={media.busy}
                 face={pos.y > 70 ? 'up' : pos.y < 25 ? 'down' : pos.x < 50 ? 'right' : 'left'}
                 holeCards={isYou ? view.you.holeCards : undefined}
                 busting={!!p && busting.includes(p.id)}

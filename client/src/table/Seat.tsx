@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MicOff, WifiOff, Crown, Volume2, Bot, Trophy } from 'lucide-react';
+import { MicOff, WifiOff, Crown, Volume2, Bot, SwitchCamera, Trophy } from 'lucide-react';
 import type { Card, PublicPlayer, WinnerView } from '../../../shared/types';
 import { formatChips } from '../../../shared/presets';
 import { PlayingCard } from './Card';
@@ -69,9 +69,12 @@ interface SeatProps {
   busting?: boolean;
   /** Tapping this seat's camera opens a menu to throw a reaction at the player. */
   canThrow?: boolean;
+  /** Set on your own seat when the camera is on and there is another one to switch to. */
+  onSwitchCam?: () => void;
+  switchingCam?: boolean;
 }
 
-export function Seat({ seatNo, player, isYou, acting, turnLeft, stream, speaking, winner, canSit, onSit, onOpen, pending, face = 'up', usingBank, holeCards, busting, canThrow }: SeatProps) {
+export function Seat({ seatNo, player, isYou, acting, turnLeft, stream, speaking, winner, canSit, onSit, onOpen, pending, face = 'up', usingBank, holeCards, busting, canThrow, onSwitchCam, switchingCam }: SeatProps) {
   const frame = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
   const throwable = !!canThrow && !isYou && player?.status === 'seated';
@@ -143,6 +146,11 @@ export function Seat({ seatNo, player, isYou, acting, turnLeft, stream, speaking
           {player.connected && !player.bot && !player.micOn && (player.camOn || isYou) && <span className="badge" title="Mikrofon av"><MicOff size={12} strokeWidth={2.4} /></span>}
         </span>
       </button>
+      {onSwitchCam && (
+        <button className="seat__switch-cam" onClick={onSwitchCam} disabled={switchingCam} aria-label="Bytt kamera" title="Bytt kamera">
+          <SwitchCamera size={17} aria-hidden="true" />
+        </button>
+      )}
       {player.status === 'seated' && <SeatReaction playerId={player.id} name={player.name} />}
       {menu && throwable && (
         <ThrowMenu anchor={frame} name={player.name} playerId={player.id} onClose={() => setMenu(false)} onManage={onOpen && (() => onOpen(player))} />

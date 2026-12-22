@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { RtcPeer } from '../../../shared/types';
-import { call, socket } from './socket';
+import { call, prefs, socket } from './socket';
 
 /*
  * Full-mesh WebRTC between everyone at the table, using the "perfect negotiation"
@@ -21,7 +21,14 @@ interface Peer {
   remote: MediaStream;
   /** Signals are handled one at a time, in arrival order. */
   chain: Promise<void>;
+  /** When this connection replaced a stuck one (0 if it never did). */
+  rebuiltAt: number;
+  /** Rebuilds the connection if it stays down for STUCK_MS. */
+  watchdog?: number;
 }
+
+/** A connection that is not up after this long is rebuilt on both sides (as a page reload would). */
+export const STUCK_MS = 15_000;
 
 interface Snapshot {
   local: MediaStream | null;
@@ -31,6 +38,8 @@ interface Snapshot {
   speaking: Record<string, boolean>;
   error: string | null;
   busy: boolean;
+  /** How many cameras this device has; known once one has been on. */
+  cameras: number;
   /** Other people who have the table open without being a player. */
   spectators: number;
 }
@@ -45,8 +54,9 @@ class MediaMesh {
   private pending = new Map<string, SignalData[]>();
   private local: MediaStream | null = null;
   private captureSession = 0;
+  private cameraIds: string[] = [];
   private listeners = new Set<() => void>();
-  private snap: Snapshot = { local: null, camOn: false, micOn: false, streams: {}, speaking: {}, error: null, busy: false, spectators: 0 };
+  private snap: Snapshot = { local: null, camOn: false, micOn: false, streams: {}, speaking: {}, error: null, busy: false, cameras: 0, spectators: 0 };
   private audioCtx: AudioContext | null = null;
   private analysers = new Map<string, { node: AnalyserNode; src: MediaStreamAudioSourceNode; trackId: string }>();
   private meterTimer: number | null = null;
@@ -76,6 +86,7 @@ class MediaMesh {
       ...this.snap,
       ...patch,
       local: this.local,
+      cameras: this.cameraIds.length,
       camOn: !!this.local?.getVideoTracks().some((t) => t.readyState === 'live'),
       micOn: !!this.local?.getAudioTracks().some((t) => t.readyState === 'live' && t.enabled),
       streams,
@@ -123,11 +134,11 @@ class MediaMesh {
     }
   }
 
-  private openPeer(info: RtcPeer, iceServers: RTCIceServer[]) {
+  private openPeer(info: RtcPeer, iceServers: RTCIceServer[], rebuiltAt = 0) {
     const pc = new RTCPeerConnection({ iceServers });
     const peer: Peer = {
       socketId: info.socketId, playerId: info.playerId, pc, polite: (socket.id ?? '') < info.socketId,
-      makingOffer: false, ignoreOffer: false, senders: {}, remote: new MediaStream(), chain: Promise.resolve(),
+      makingOffer: false, ignoreOffer: false, senders: {}, remote: new MediaStream(), chain: Promise.resolve(), rebuiltAt,
     };
     this.peers.set(info.socketId, peer);
     const send = (data: SignalData) => socket.emit('rtc:signal', { to: info.socketId, data });
@@ -141,6 +152,7 @@ class MediaMesh {
         console.warn('[rtc] offer failed', e);
       } finally {
         peer.makingOffer = false;
+        this.watch(peer);
       }
     };
     pc.onicecandidate = ({ candidate }) => { if (candidate) send({ candidate: candidate.toJSON() }); };
@@ -153,6 +165,7 @@ class MediaMesh {
       this.emit();
     };
     pc.onconnectionstatechange = () => {
+      this.watch(peer);
       if (pc.connectionState !== 'failed') return;
       // The relay may have dropped us because the TURN credential expired: restart with fresh ones.
       void this.config().then((iceServers) => {
@@ -165,17 +178,49 @@ class MediaMesh {
     const queued = this.pending.get(info.socketId);
     this.pending.delete(info.socketId);
     for (const data of queued ?? []) this.queueSignal(peer, data);
+    this.watch(peer);
+  }
+
+  /** Start the stuck timer while a connection with something to send is down; stop it once it is up. */
+  private watch(peer: Peer) {
+    const { pc } = peer;
+    const fine = pc.connectionState === 'connected' || pc.connectionState === 'closed' || !pc.getTransceivers().length;
+    if (fine) { clearTimeout(peer.watchdog); peer.watchdog = undefined; return; }
+    peer.watchdog ??= window.setTimeout(() => {
+      peer.watchdog = undefined;
+      if (pc.connectionState !== 'connected') void this.rebuild(peer, true);
+    }, STUCK_MS);
+  }
+
+  /** Replace a stuck connection with a fresh one. `notify` tells the other side to do the same. */
+  private async rebuild(peer: Peer, notify: boolean) {
+    if (this.peers.get(peer.socketId) !== peer) return;
+    console.warn('[rtc] connection stuck, rebuilding', peer.socketId, peer.pc.connectionState);
+    if (notify) socket.emit('rtc:signal', { to: peer.socketId, data: { reset: true } });
+    this.closePeer(peer.socketId);
+    this.emit();
+    const iceServers = await this.config();
+    const info = this.lastPeers.find((p) => p.socketId === peer.socketId);
+    if (info && !this.peers.has(info.socketId)) this.openPeer(info, iceServers, Date.now());
   }
 
   private closePeer(id: string) {
     const p = this.peers.get(id);
     if (!p) return;
+    clearTimeout(p.watchdog);
     p.pc.close();
     this.peers.delete(id);
   }
 
   private onSignal(from: string, data: SignalData) {
     const peer = this.peers.get(from);
+    if (data.reset) {
+      // The other side started over: what we queued from its old connection is stale.
+      this.pending.delete(from);
+      // If both sides gave up at the same moment, each already has a fresh connection.
+      if (peer && Date.now() - peer.rebuiltAt > 5000) void this.rebuild(peer, false);
+      return;
+    }
     if (peer) { this.queueSignal(peer, data); return; }
     // An offer can arrive before we have opened this peer (we may not know our own
     // identity yet, or still be fetching the ICE config). Keep it for openPeer.
@@ -197,6 +242,7 @@ class MediaMesh {
         peer.ignoreOffer = !peer.polite && offerCollision;
         if (peer.ignoreOffer) return;
         await pc.setRemoteDescription(data.description);
+        this.watch(peer);
         if (data.description.type === 'offer') {
           await pc.setLocalDescription();
           socket.emit('rtc:signal', { to: peer.socketId, data: { description: pc.localDescription!.toJSON() } });
@@ -221,10 +267,18 @@ class MediaMesh {
   }
 
   private async acquire(kind: Kind, session: number) {
+    // Many phones can't open a second camera while the first is running.
+    if (kind === 'video') this.release('video');
+    const cameraId = prefs.get('camera');
+    // `advanced` makes the chosen camera win over facingMode, but is ignored if that camera is gone.
     const constraints: MediaStreamConstraints = kind === 'video'
-      ? { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 }, facingMode: 'user' } }
+      ? { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 }, facingMode: 'user', ...(cameraId && { advanced: [{ deviceId: cameraId }] }) } }
       : { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
     const s = await navigator.mediaDevices.getUserMedia(constraints);
+    if (kind === 'video') {
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      this.cameraIds = devices.filter((d) => d.kind === 'videoinput').map((d) => d.deviceId);
+    }
     if (session !== this.captureSession) {
       for (const track of s.getTracks()) track.stop();
       return;
@@ -249,6 +303,16 @@ class MediaMesh {
   }
 
   async setCam(on: boolean) { await this.toggle('video', on); }
+  /** Go to the next camera on this device and remember it. */
+  async switchCam() {
+    const current = this.local?.getVideoTracks()[0]?.getSettings().deviceId ?? '';
+    const next = this.cameraIds[(this.cameraIds.indexOf(current) + 1) % this.cameraIds.length];
+    if (!next) return;
+    prefs.set('camera', next);
+    await this.toggle('video', true);
+    // Don't get stuck on a camera that won't start.
+    if (!this.snap.camOn) prefs.set('camera', current);
+  }
   async enableCameraAndMic() {
     const session = this.captureSession;
     await this.setCam(true);
@@ -353,7 +417,7 @@ class MediaMesh {
   };
 }
 
-interface SignalData { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }
+interface SignalData { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; reset?: boolean }
 
 export const mesh = new MediaMesh();
 
