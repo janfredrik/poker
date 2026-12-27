@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { formatChips } from '../../shared/presets';
 import { playStyle, seasonStandings, statRates, type SeasonNight } from '../../shared/results';
 import { PlayingCard } from './table/Card';
+import { X99Signature } from './ui/X99Signature';
 
 type Standing = ReturnType<typeof seasonStandings>[number];
 
@@ -237,5 +238,6 @@ export function Season() {
           </section>
         </>}
     </div>
+    <footer className="lobby__foot"><X99Signature /></footer>
   </main>;
 }

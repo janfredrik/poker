@@ -5,6 +5,7 @@ import { call, prefs, socket, tokens } from './lib/socket';
 import { RulesPicker } from './ui/RulesPicker';
 import { PlayingCard } from './table/Card';
 import { ThemePicker } from './ui/ThemePicker';
+import { X99Signature } from './ui/X99Signature';
 
 export function Lobby({ navigate }: { navigate: (path: string) => void }) {
   const [name, setName] = useState(prefs.get('name'));
@@ -131,6 +132,7 @@ export function Lobby({ navigate }: { navigate: (path: string) => void }) {
         {demoError && <p className="form-error" role="alert">{demoError}</p>}
       </section>
       </div>
+      <footer className="lobby__foot"><X99Signature /></footer>
     </main>
   );
 }

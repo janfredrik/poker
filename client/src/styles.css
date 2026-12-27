@@ -1007,6 +1007,18 @@ body:has(.lobby) { overflow: auto; }
 .demo__go:hover:not(:disabled) { background: rgb(var(--fg-rgb) / 0.16); }
 .demo .form-error { grid-column: 1 / -1; margin: 0; }
 
+/* signature, in the empty bottom padding of the lobby and season pages */
+.lobby__foot { position: absolute; bottom: 14px; left: 0; right: 0; display: grid; justify-items: center; }
+.x99-sig { padding: 10px 12px; border-radius: 8px; line-height: 0; color: var(--muted); transition: color 160ms; }
+/* muted falls below 4.5:1 on the vignetted oak floor */
+:root[data-room='eik'] .x99-sig:not(:hover) { color: var(--bone-2); }
+.x99-sig:hover, .x99-mark { color: var(--bone); }
+.x99-eye { transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .x99-sig:is(:hover, :focus-visible) .x99-eye { animation: x99-blink 320ms 120ms ease-in-out; }
+}
+@keyframes x99-blink { 45%, 55% { scale: 1 0.08; } }
+
 /* a hand tossed onto the rail: pocket aces and the button */
 .spread {
   position: absolute; z-index: 2; pointer-events: auto;
