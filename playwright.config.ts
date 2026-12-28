@@ -22,6 +22,6 @@ export default defineConfig({
     command: 'node dist/server.js',
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
-    env: { PORT: String(PORT), POKER_FAST: '1', DATA_DIR: '/tmp/poker-e2e' },
+    env: { PORT: String(PORT), POKER_FAST: '1', DATA_DIR: '/tmp/poker-e2e', CREATE_CODE: 'e2e-kode' },
   },
 });

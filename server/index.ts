@@ -20,7 +20,7 @@ const CLIENT_DIR = [join(here, 'client'), join(here, '..', 'dist', 'client')].fi
 
 /* ---------------- access ---------------- */
 
-/** When set, opening a table and saving or deleting rule sets require this code. Joining a table by link stays open. */
+/** When set, opening a table, saving or deleting rule sets and reading the season results require this code. Joining a table by link stays open. */
 const CREATE_CODE = (process.env.CREATE_CODE ?? '').trim();
 const digest = (s: string) => createHash('sha256').update(s).digest();
 function codeOk(input: unknown): boolean {
@@ -40,21 +40,24 @@ function clientIp(req: IncomingMessage): string {
   return hops.find((a) => !isTrustedHop(a)) ?? hops[hops.length - 1];
 }
 
-/** Fixed-window counter per key (client IP). `hit` returns false once the key is over its limit for the window. */
+/** Fixed-window counter per key (client IP). Returns false once the key is over its limit for the window; cost 0 only checks. */
 function ipLimiter(windowMs: number, max: number) {
   const hits = new Map<string, { n: number; reset: number }>();
-  return (key: string) => {
+  return (key: string, cost = 1) => {
     const now = Date.now();
     let h = hits.get(key);
     if (!h || now > h.reset) { h = { n: 0, reset: now + windowMs }; hits.set(key, h); }
     if (hits.size > 5000) for (const [k, v] of hits) if (now > v.reset) hits.delete(k);
-    return ++h.n <= max;
+    h.n += cost;
+    return h.n <= max;
   };
 }
 
 const HOUR = 60 * 60 * 1000;
 /** Attempts to open a table per IP and hour; wrong codes count, which also slows down guessing. */
 const allowCreate = ipLimiter(HOUR, 10);
+/** Wrong codes over HTTP per IP and hour. Right ones are free, since every season visit sends the code. */
+const allowWrongCode = ipLimiter(HOUR, 10);
 const allowDemo = ipLimiter(HOUR, 15);
 /** Live demo tables a single IP may have at once. */
 const MAX_DEMOS_PER_IP = 3;
@@ -94,14 +97,18 @@ app.get('/api/health', (_req, res) => { res.json({ ok: true, tables: tables.size
 
 app.get('/api/config', (_req, res) => { res.json({ needsCode: Boolean(CREATE_CODE) }); });
 
-/** Saving and deleting rule sets need the same code as opening a table (sent as the `x-create-code` header). */
+/** Rule set changes and season results need the same code as opening a table (sent as the `x-create-code` header). */
 const requireCode: express.RequestHandler = (req, res, next) => {
-  if (codeOk(req.get('x-create-code'))) { next(); return; }
-  if (!allowCreate(req.ip ?? '?')) { res.status(429).json({ error: 'For mange forsøk. Prøv igjen om en time.' }); return; }
+  const code = req.get('x-create-code')?.trim();
+  const ip = req.ip ?? '?';
+  // Check the limit before the code, or a lucky guess would still get through. A missing code is not a guess.
+  const allowed = !CREATE_CODE || allowWrongCode(ip, 0);
+  if (allowed && codeOk(code)) { next(); return; }
+  if (!allowed || (code && !allowWrongCode(ip))) { res.status(429).json({ error: 'For mange forsøk. Prøv igjen om en time.' }); return; }
   res.status(403).json({ error: 'Feil kode. Spør den som drifter serveren.' });
 };
 
-app.get('/api/season-results', (_req, res) => { res.set('Cache-Control', 'no-store').json(listResults()); });
+app.get('/api/season-results', requireCode, (_req, res) => { res.set('Cache-Control', 'no-store').json(listResults()); });
 
 app.get('/api/rulesets', (_req, res) => { res.json(listRuleSets()); });
 app.post('/api/rulesets', requireCode, (req, res) => {

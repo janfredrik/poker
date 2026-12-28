@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { formatChips } from '../../shared/presets';
 import { playStyle, seasonStandings, statRates, type SeasonNight } from '../../shared/results';
+import { prefs } from './lib/socket';
 import { PlayingCard } from './table/Card';
 import { X99Signature } from './ui/X99Signature';
 
@@ -170,6 +171,9 @@ function Night({ night }: { night: SeasonNight }) {
 export function Season() {
   const [nights, setNights] = useState<SeasonNight[] | null>(null);
   const [error, setError] = useState(false);
+  const [code, setCode] = useState(prefs.get('createCode'));
+  /** Set when the server wants the code: its message, or '' before anyone has tried one. */
+  const [locked, setLocked] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [year, setYear] = useState<number>();
   const [stats, setStats] = useState(false);
@@ -179,10 +183,21 @@ export function Season() {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch('/api/season-results', { signal: controller.signal });
+        const response = await fetch('/api/season-results', { signal: controller.signal, headers: { 'x-create-code': code.trim() } });
+        if (response.status === 403 || response.status === 429) {
+          const { error: message } = await response.json() as { error: string };
+          if (controller.signal.aborted) return;
+          // Forget a code that no longer works, so later visits don't use up the attempts.
+          if (response.status === 403) prefs.set('createCode', '');
+          setLocked(code.trim() && message);
+          return;
+        }
         if (!response.ok) throw new Error();
         const data: SeasonNight[] = await response.json();
-        if (!controller.signal.aborted) setNights(data);
+        if (controller.signal.aborted) return;
+        if (code.trim()) prefs.set('createCode', code.trim());
+        setLocked(null);
+        setNights(data);
       } catch {
         if (!controller.signal.aborted) setError(true);
       }
@@ -214,6 +229,16 @@ export function Season() {
         </label>}
       </header>
       {error ? <div role="alert" className="season__section"><p>Kunne ikke hente sesongresultatene.</p><button className="btn btn--quiet" onClick={() => { setError(false); setAttempt(attempt + 1); }}>Prøv igjen</button></div>
+        : locked != null ? <form className="season__section" onSubmit={(e) => { e.preventDefault(); setAttempt(attempt + 1); }}>
+          <p>Sesongoversikten er låst. Bruk samme kode som for å åpne bord.</p>
+          <label className="field">
+            <span className="field__label">Kode</span>
+            {/* Not type="password": password managers would offer to fill and save it. */}
+            <input className="masked" value={code} onChange={(e) => setCode(e.target.value)} required maxLength={100} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-1p-ignore data-bwignore data-lpignore="true" />
+          </label>
+          {locked && <p className="form-error" role="alert">{locked}</p>}
+          <div><button className="btn btn--act">Vis sesongen</button></div>
+        </form>
         : !nights ? <p role="status">Henter sesongresultater …</p>
         : !games.length ? <p>Den første turneringen vises her når den er ferdigspilt.</p>
         : <>
