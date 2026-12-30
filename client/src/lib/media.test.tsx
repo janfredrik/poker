@@ -92,5 +92,8 @@ it('rebuilds a connection that never comes up, on both sides, as a reload would'
   await vi.advanceTimersByTimeAsync(0);
   expect(pcs).toHaveLength(3);
   expect(resets()).toHaveLength(1);
+  // Malformed signals are ignored instead of throwing.
+  expect(() => handler('rtc:signal')({ from: 'zz', data: null })).not.toThrow();
+  expect(() => handler('rtc:signal')({ from: 'zz', data: 'bad' })).not.toThrow();
   vi.useRealTimers();
 });

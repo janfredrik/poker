@@ -32,11 +32,21 @@ export function createDemoTable(hostName: unknown, botCount: unknown): { table: 
 }
 
 const pending = new WeakMap<Table, { key: string; timer: NodeJS.Timeout }>();
-const rebuying = new WeakSet<Table>();
+const rebuying = new WeakMap<Table, NodeJS.Timeout>();
+const stopped = new WeakSet<Table>();
+
+/** Cancel any scheduled bot actions for a demo table that is being dropped. */
+export function stopBots(t: Table) {
+  stopped.add(t);
+  const cur = pending.get(t);
+  if (cur) { clearTimeout(cur.timer); pending.delete(t); }
+  const reb = rebuying.get(t);
+  if (reb) { clearTimeout(reb); rebuying.delete(t); }
+}
 
 /** Call after every change on a demo table: schedules the next bot move (or rebuy) if one is due. */
 export function driveBots(t: Table) {
-  if (!t.demo) return;
+  if (!t.demo || stopped.has(t)) return;
   scheduleRebuys(t);
   const h = t.hand;
   const hp = h && !h.finished && h.toAct != null ? h.players[h.toAct] : null;
@@ -53,6 +63,7 @@ export function driveBots(t: Table) {
   const think = FAST ? 1 : 900 + Math.random() * 1800;
   const timer = setTimeout(() => {
     pending.delete(t);
+    if (stopped.has(t)) return;
     const now = t.hand;
     const me = now?.players.find((x) => x.id === bot.id);
     const legal = t.legal(bot.id);
@@ -64,16 +75,17 @@ export function driveBots(t: Table) {
 }
 
 function scheduleRebuys(t: Table) {
-  if (rebuying.has(t)) return;
+  if (rebuying.has(t) || stopped.has(t)) return;
   const broke = t.players.filter((p) => p.bot && p.status === 'seated' && p.stack === 0 && t.rebuyOffer(p)?.allowed);
   if (!broke.length) return;
-  rebuying.add(t);
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     rebuying.delete(t);
+    if (stopped.has(t)) return;
     for (const p of broke) {
       try { if (p.stack === 0 && t.rebuyOffer(p)?.allowed) t.rebuy(p, t.rules.startingStack); } catch { /* try again next change */ }
     }
   }, FAST ? 1 : 1500);
+  rebuying.set(t, timer);
 }
 
 /** 0 = weak, 1 = playable, 2 = strong. */

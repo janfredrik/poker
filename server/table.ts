@@ -744,7 +744,9 @@ export class Table {
 
   setLevel(hostId: string, levelIndex: number) {
     this.requireHost(hostId);
-    const n = Math.max(0, Math.min(this.rules.levels.length - 1, Math.round(levelIndex)));
+    const raw = Math.round(Number(levelIndex));
+    if (!Number.isFinite(raw)) throw new GameError('Ugyldig nivå.');
+    const n = Math.max(0, Math.min(this.rules.levels.length - 1, raw));
     this.clock.levelIndex = n;
     this.clock.onBreak = false;
     this.clock.elapsedMs = 0;
@@ -1597,8 +1599,10 @@ export class Table {
     }
 
     const maxPossibleTakers = Math.max(1, this.players.filter((p) => (p.status === 'seated' || p.entered) && p.id !== playerId).length);
-    const maxTakers = Math.min(maxPossibleTakers, Math.max(1, Math.round(Number(input.maxTakers ?? 1))));
-    const windowSec = Math.min(600, Math.max(15, Math.round(Number(input.windowSeconds ?? 60))));
+    const rawMaxTakers = Math.round(Number(input.maxTakers ?? 1));
+    const maxTakers = Math.min(maxPossibleTakers, Math.max(1, Number.isFinite(rawMaxTakers) ? rawMaxTakers : 1));
+    const rawWindowSec = Math.round(Number(input.windowSeconds ?? 60));
+    const windowSec = Math.min(600, Math.max(15, Number.isFinite(rawWindowSec) ? rawWindowSec : 60));
 
     if (this.isAllInLive({ kind, targetId, otherId })) {
       throw new GameError('Vent til all-in-hånden er ferdig før du legger ut dette veddemålet.');

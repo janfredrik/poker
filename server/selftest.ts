@@ -3,6 +3,7 @@ import { deepStrictEqual, throws } from 'node:assert/strict';
 process.env.POKER_FAST = '1';
 process.env.DATA_DIR = process.env.DATA_DIR ?? '/tmp/poker-selftest';
 const { Table } = await import('./table');
+const { createDemoTable, driveBots, stopBots } = await import('./demo');
 const { bestHand, madeHandName } = await import('./cards');
 const { BUILT_IN_RULESETS } = await import('../shared/presets');
 const { sideBetNets } = await import('../shared/sidebets');
@@ -808,6 +809,16 @@ for (const boardSize of [0, 3, 4, 5]) {
   throws(() => t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 9 }), 'sidebet: rejects below 10');
   throws(() => t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 1001 }), 'sidebet: rejects above 1000');
 
+  // Non-finite maxTakers / windowSeconds fall back to defaults instead of storing NaN
+  const nanBet = t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 50, maxTakers: Number.NaN, windowSeconds: Number.NaN });
+  assert(nanBet.maxTakers === 1 && nanBet.windowMs === 60_000 && Number.isFinite(nanBet.expiresAt), 'sidebet: NaN maxTakers/windowSeconds fall back to finite defaults');
+  t.cancelSideBet(ada.id, nanBet.id);
+
+  // setLevel rejects NaN without corrupting clock.levelIndex
+  const prevLevel = t.clock.levelIndex;
+  throws(() => t.setLevel(ada.id, Number.NaN), 'setLevel: rejects NaN');
+  assert(t.clock.levelIndex === prevLevel && t.view(null).clock.levelIndex === prevLevel, 'setLevel: clock remains valid after NaN');
+
   // Auto-odds default vs 1:1
   const auto = t.createSideBet(ada.id, { kind: 'winner', targetId: ada.id, amount: 100 });
   assert((auto.takerAmount ?? 0) > 100 && (auto.odds ?? 0) > 2, 'sidebet: auto-odds gives underdog > 1:1');
@@ -962,6 +973,23 @@ for (const boardSize of [0, 3, 4, 5]) {
   t.clock.levelIndex = 2;
   assert(left() === 0, 'rebuy clock: over after the level');
   t.dispose();
+}
+
+// stopBots cancels pending bot timers on a dropped demo table.
+{
+  const { table: dt } = createDemoTable('Ada', 2);
+  let changes = 0;
+  dt.onChange = () => { changes++; driveBots(dt); };
+  const host = dt.players.find((p) => p.isHost)!;
+  dt.start(host.id);
+  for (let i = 0; i < 200 && !dt.hand; i++) await sleep(2);
+  stopBots(dt);
+  dt.onChange = () => {};
+  dt.dispose();
+  const handNo = dt.hand?.number;
+  const actions = dt.log.length;
+  await sleep(30);
+  assert(dt.hand?.number === handNo && dt.log.length === actions, 'demo: stopBots prevents further bot actions after drop');
 }
 
 let totalHands = 0;

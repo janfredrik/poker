@@ -213,6 +213,7 @@ class MediaMesh {
   }
 
   private onSignal(from: string, data: SignalData) {
+    if (!data || typeof data !== 'object') return;
     const peer = this.peers.get(from);
     if (data.reset) {
       // The other side started over: what we queued from its old connection is stale.

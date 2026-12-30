@@ -10,7 +10,7 @@ import { isReaction, type SeatReactionEvent } from '../shared/reactions';
 import type { Ack, RtcPeer, RuleSet, TableSettings } from '../shared/types';
 import { archiveResult, deleteRuleSet, deleteTableFile, flushAll, listResults, listRuleSets, loadTables, saveRuleSet, saveTable } from './store';
 import { cleanName, GameError, Table } from './table';
-import { createDemoTable, driveBots } from './demo';
+import { createDemoTable, driveBots, stopBots } from './demo';
 import { dealerForget, dealerOnChange, dealerSocket, mountDealer } from './dealer'; // AI-dealer
 import { forgetRtcConfig, rtcConfigFor, startUsageWatch, stunOnly, usageSummary } from './turn';
 
@@ -425,11 +425,45 @@ io.on('connection', (raw) => {
     const target = io.sockets.sockets.get(String(msg?.to)) as S | undefined;
     // Spectators only receive video, so at least one side must be a player.
     if (!target || !s.data.tableId || target.data.tableId !== s.data.tableId || (!s.data.playerId && !target.data.playerId)) return;
-    target.emit('rtc:signal', { from: s.id, data: msg.data });
+    const data = sanitizeSignal(msg?.data);
+    if (!data) return;
+    target.emit('rtc:signal', { from: s.id, data });
   });
 
   s.on('disconnect', release);
 });
+
+const SIGNAL_TYPES = new Set(['offer', 'answer', 'pranswer', 'rollback']);
+const MAX_SDP_LEN = 64 * 1024;
+const MAX_CANDIDATE_LEN = 4096;
+
+function sanitizeSignal(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const d = raw as Record<string, unknown>;
+  if (d.reset === true) return { reset: true };
+  if (d.description && typeof d.description === 'object' && !Array.isArray(d.description)) {
+    const desc = d.description as Record<string, unknown>;
+    if (typeof desc.type !== 'string' || !SIGNAL_TYPES.has(desc.type)) return null;
+    if (desc.sdp != null && (typeof desc.sdp !== 'string' || desc.sdp.length > MAX_SDP_LEN)) return null;
+    return { description: desc.sdp != null ? { type: desc.type, sdp: desc.sdp } : { type: desc.type } };
+  }
+  if (d.candidate && typeof d.candidate === 'object' && !Array.isArray(d.candidate)) {
+    const c = d.candidate as Record<string, unknown>;
+    if (c.candidate != null && (typeof c.candidate !== 'string' || c.candidate.length > MAX_CANDIDATE_LEN)) return null;
+    if (c.sdpMid != null && (typeof c.sdpMid !== 'string' || c.sdpMid.length > 256)) return null;
+    if (c.sdpMLineIndex != null && (typeof c.sdpMLineIndex !== 'number' || !Number.isInteger(c.sdpMLineIndex) || c.sdpMLineIndex < 0 || c.sdpMLineIndex > 1000)) return null;
+    if (c.usernameFragment != null && (typeof c.usernameFragment !== 'string' || c.usernameFragment.length > 256)) return null;
+    return {
+      candidate: {
+        ...(c.candidate !== undefined && { candidate: c.candidate }),
+        ...(c.sdpMid !== undefined && { sdpMid: c.sdpMid }),
+        ...(c.sdpMLineIndex !== undefined && { sdpMLineIndex: c.sdpMLineIndex }),
+        ...(c.usernameFragment !== undefined && { usernameFragment: c.usernameFragment }),
+      },
+    };
+  }
+  return null;
+}
 
 /* ---------------- loops & lifecycle ---------------- */
 
@@ -441,6 +475,8 @@ const UNUSED_EMPTY_MS = 24 * HOUR;
 const emptySince = new Map<string, number>();
 
 function drop(t: Table) {
+  stopBots(t);
+  t.onChange = () => {};
   t.dispose();
   tables.delete(t.id);
   emptySince.delete(t.id);
